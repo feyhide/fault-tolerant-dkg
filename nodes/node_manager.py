@@ -11,7 +11,7 @@ The NodeManager is responsible for:
 
 import time
 from typing import Dict, List, Optional
-from .node import Node, NodeConfig, NodeStatus
+from node import Node, NodeConfig, NodeStatus
 
 
 class NodeManager:

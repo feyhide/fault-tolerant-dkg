@@ -27,6 +27,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dkg.polynomial import ShamirSecretSharing, Polynomial
 from nodes.node import Node, NodeStatus
+from vss.verification import VSSVerifier
 
 
 @dataclass
@@ -83,6 +84,9 @@ class DistributedKeyGeneration:
         self.shares_received: Dict[int, Dict[int, DKGShare]] = {}  # receiver_id -> {sender_id: share}
         self.valid_contributors: List[int] = []
         self.dkg_complete = False
+
+        # VSS verifier for complaint handling
+        self.vss_verifier = VSSVerifier(total_nodes, threshold)
 
     def generate_polynomials(self):
         """
@@ -170,11 +174,13 @@ class DistributedKeyGeneration:
         """
         Phase 4: Each node verifies received shares against commitments.
 
+        Uses VSS verifier to detect invalid shares and file complaints.
+
         Args:
             Returns a dict mapping node_id to verification result (True/False)
         """
         print("\n" + "=" * 60)
-        print("DKG Phase 4: Share Verification")
+        print("DKG Phase 4: Share Verification (with VSS)")
         print("=" * 60)
 
         verification_results = {}
@@ -183,6 +189,7 @@ class DistributedKeyGeneration:
             receiver_node = self.node_manager.get_node(receiver_id)
             if not receiver_node or receiver_node.get_status() != NodeStatus.ONLINE:
                 print(f"Node {receiver_id} is offline, skipping verification")
+                self.vss_verifier.mark_offline(receiver_id)
                 continue
 
             received_shares = {}
@@ -195,30 +202,54 @@ class DistributedKeyGeneration:
                         received_shares[sender_id] = share
                         break
 
-            # Verify each share against its commitment
+            # Verify each share using VSS verifier
             for sender_id, share in received_shares.items():
-                commitment = self.commitments.get(sender_id)
-                if not commitment:
-                    print(f"Node {receiver_id}: No commitment from node {sender_id}")
-                    all_valid = False
-                    continue
-
-                # Verify share against commitment
-                # In production: Verify that share = f(x) using commitments
-                # For this implementation: simplified verification
                 polynomial = self.polynomials[sender_id]
-                expected_value = polynomial.evaluate(receiver_id)
 
-                is_valid = (share.share_value == expected_value)
+                # Use VSS verifier to check share
+                result = self.vss_verifier.verify_share(
+                    verifier_id=receiver_id,
+                    dealer_id=sender_id,
+                    share_x=share.x_coord,
+                    share_value=share.share_value,
+                    commitment_set=self.commitments[sender_id],
+                    polynomial_coefficients=polynomial.coefficients,
+                    prime=self.sss.prime
+                )
 
-                if is_valid:
+                if result.is_valid:
                     print(f"Node {receiver_id}: Share from node {sender_id} is VALID")
                 else:
-                    print(f"Node {receiver_id}: Share from node {sender_id} is INVALID")
+                    print(f"Node {receiver_id}: Share from node {sender_id} is INVALID - {result.reason}")
                     all_valid = False
+
+                    # File complaint
+                    self.vss_verifier.file_complaint(
+                        complainant_id=receiver_id,
+                        dealer_id=sender_id,
+                        share_x=share.x_coord,
+                        share_value=share.share_value,
+                        commitment_set=self.commitments[sender_id]
+                    )
+
+                    # Validate complaint
+                    from vss.verification import Complaint
+                    complaint = self.vss_verifier.complaints[-1]
+                    is_valid_complaint = self.vss_verifier.validate_complaint(
+                        complaint=complaint,
+                        polynomial_coefficients=polynomial.coefficients,
+                        prime=self.sss.prime
+                    )
+
+                    # Eject malicious dealer if complaint is valid
+                    if is_valid_complaint:
+                        self.vss_verifier.eject_dealer(sender_id)
 
             verification_results[receiver_id] = all_valid
             self.shares_received[receiver_id] = received_shares
+
+        # Print VSS status
+        self.vss_verifier.print_status()
 
         return verification_results
 
@@ -226,14 +257,15 @@ class DistributedKeyGeneration:
         """
         Phase 5: Aggregate valid contributions and identify valid contributors.
 
-        Nodes that passed verification are considered valid contributors.
+        Uses VSS verifier to determine which nodes are valid (not ejected/malicious).
         """
         print("\n" + "=" * 60)
         print("DKG Phase 5: Contribution Aggregation")
         print("=" * 60)
 
-        # All nodes that generated polynomials and passed verification are valid
-        self.valid_contributors = list(self.polynomials.keys())
+        # Use VSS verifier's active nodes (excluding ejected and offline)
+        active_nodes = self.vss_verifier.get_active_nodes()
+        self.valid_contributors = [n for n in active_nodes if n in self.polynomials]
 
         print(f"Valid contributors: {self.valid_contributors}")
         print(f"Total valid contributors: {len(self.valid_contributors)}")

@@ -26,7 +26,7 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dkg.polynomial import ShamirSecretSharing
-from signatures.nonce_generation import NonceGenerator, Nonce
+from nonce_generation import NonceGenerator, Nonce
 
 
 @dataclass

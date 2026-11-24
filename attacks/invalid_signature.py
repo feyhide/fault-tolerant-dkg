@@ -13,7 +13,10 @@ from typing import Dict, List
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'signatures'))
 
-from threshold_signing import PartialSignature
+try:
+    from signatures.threshold_signing import PartialSignature
+except ImportError:
+    from threshold_signing import PartialSignature
 
 
 class InvalidSignatureAttacker:

@@ -1,0 +1,269 @@
+{
+  "metadata": {
+    "title": "Fault-Tolerant Distributed Key Generation and Threshold Schnorr Signatures Benchmark",
+    "timestamp": "2026-11-24T14:05:30.075554",
+    "os": "Windows 10 (AMD64)",
+    "python_version": "3.15.2",
+    "total_benchmark_time_seconds": 12.3
+  },
+  "dkg": {
+    "node_scaling": [
+      {
+        "total_nodes": 3,
+        "threshold": 1,
+        "execution_time_ms": 0.438,
+        "execution_time_std_ms": 0.222,
+        "polynomial_generation_time_ms": 0.06,
+        "commitment_generation_time_ms": 0.036,
+        "share_distribution_time_ms": 0.082,
+        "share_verification_time_ms": 0.133,
+        "contribution_aggregation_time_ms": 0.019,
+        "key_calculation_time_ms": 0.099,
+        "total_messages": 12,
+        "total_bytes": 2064,
+        "trials": 5,
+        "success": true
+      },
+      {
+        "total_nodes": 5,
+        "threshold": 3,
+        "execution_time_ms": 0.604,
+        "execution_time_std_ms": 0.275,
+        "polynomial_generation_time_ms": 0.111,
+        "commitment_generation_time_ms": 0.058,
+        "share_distribution_time_ms": 0.108,
+        "share_verification_time_ms": 0.212,
+        "contribution_aggregation_time_ms": 0.017,
+        "key_calculation_time_ms": 0.093,
+        "total_messages": 40,
+        "total_bytes": 9440,
+        "trials": 5,
+        "success": true
+      },
+      {
+        "total_nodes": 7,
+        "threshold": 4,
+        "execution_time_ms": 1.422,
+        "execution_time_std_ms": 0.391,
+        "polynomial_generation_time_ms": 0.268,
+        "commitment_generation_time_ms": 0.091,
+        "share_distribution_time_ms": 0.3,
+        "share_verification_time_ms": 0.553,
+        "contribution_aggregation_time_ms": 0.024,
+        "key_calculation_time_ms": 0.178,
+        "total_messages": 84,
+        "total_bytes": 22512,
+        "trials": 5,
+        "success": true
+      },
+      {
+        "total_nodes": 9,
+        "threshold": 5,
+        "execution_time_ms": 1.821,
+        "execution_time_std_ms": 1.056,
+        "polynomial_generation_time_ms": 0.3,
+        "commitment_generation_time_ms": 0.106,
+        "share_distribution_time_ms": 0.454,
+        "share_verification_time_ms": 0.721,
+        "contribution_aggregation_time_ms": 0.016,
+        "key_calculation_time_ms": 0.218,
+        "total_messages": 144,
+        "total_bytes": 43200,
+        "trials": 5,
+        "success": true
+      }
+    ]
+  },
+  "signing": {
+    "participant_scaling": [
+      {
+        "participant_count": 3,
+        "execution_time_ms": 0.056,
+        "execution_time_std_ms": 0.036,
+        "nonce_generation_time_ms": 0.022,
+        "commitment_exchange_time_ms": 0.001,
+        "binding_factor_time_ms": 0.004,
+        "aggregate_nonce_time_ms": 0.001,
+        "challenge_time_ms": 0.003,
+        "partial_signature_time_ms": 0.018,
+        "aggregation_time_ms": 0.003,
+        "verification_time_ms": 0.005,
+        "total_messages": 10,
+        "total_bytes": 1440,
+        "trials": 10,
+        "success": true
+      },
+      {
+        "participant_count": 4,
+        "execution_time_ms": 0.043,
+        "execution_time_std_ms": 0.009,
+        "nonce_generation_time_ms": 0.016,
+        "commitment_exchange_time_ms": 0.001,
+        "binding_factor_time_ms": 0.004,
+        "aggregate_nonce_time_ms": 0.001,
+        "challenge_time_ms": 0.003,
+        "partial_signature_time_ms": 0.015,
+        "aggregation_time_ms": 0.002,
+        "verification_time_ms": 0.007,
+        "total_messages": 13,
+        "total_bytes": 1856,
+        "trials": 10,
+        "success": true
+      },
+      {
+        "participant_count": 5,
+        "execution_time_ms": 0.04,
+        "execution_time_std_ms": 0.006,
+        "nonce_generation_time_ms": 0.014,
+        "commitment_exchange_time_ms": 0.001,
+        "binding_factor_time_ms": 0.004,
+        "aggregate_nonce_time_ms": 0.001,
+        "challenge_time_ms": 0.003,
+        "partial_signature_time_ms": 0.014,
+        "aggregation_time_ms": 0.001,
+        "verification_time_ms": 0.004,
+        "total_messages": 16,
+        "total_bytes": 2272,
+        "trials": 10,
+        "success": true
+      },
+      {
+        "participant_count": 6,
+        "execution_time_ms": 0.04,
+        "execution_time_std_ms": 0.005,
+        "nonce_generation_time_ms": 0.015,
+        "commitment_exchange_time_ms": 0.001,
+        "binding_factor_time_ms": 0.003,
+        "aggregate_nonce_time_ms": 0.001,
+        "challenge_time_ms": 0.003,
+        "partial_signature_time_ms": 0.013,
+        "aggregation_time_ms": 0.001,
+        "verification_time_ms": 0.004,
+        "total_messages": 19,
+        "total_bytes": 2688,
+        "trials": 10,
+        "success": true
+      },
+      {
+        "participant_count": 7,
+        "execution_time_ms": 0.04,
+        "execution_time_std_ms": 0.005,
+        "nonce_generation_time_ms": 0.014,
+        "commitment_exchange_time_ms": 0.001,
+        "binding_factor_time_ms": 0.004,
+        "aggregate_nonce_time_ms": 0.001,
+        "challenge_time_ms": 0.003,
+        "partial_signature_time_ms": 0.013,
+        "aggregation_time_ms": 0.001,
+        "verification_time_ms": 0.004,
+        "total_messages": 22,
+        "total_bytes": 3104,
+        "trials": 10,
+        "success": true
+      }
+    ]
+  },
+  "byzantine": [
+    {
+      "byzantine_count": 0,
+      "honest_count": 5,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "detection_time_ms": 0.0062,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    },
+    {
+      "byzantine_count": 1,
+      "honest_count": 4,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "detection_time_ms": 0.0042,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    },
+    {
+      "byzantine_count": 2,
+      "honest_count": 3,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "detection_time_ms": 0.004,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    },
+    {
+      "byzantine_count": 3,
+      "honest_count": 2,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 0.0,
+      "detection_time_ms": 0.0038,
+      "total_trials": 20,
+      "successful_signings": 0,
+      "failed_signings": 20
+    }
+  ],
+  "availability": [
+    {
+      "available_nodes": 1,
+      "offline_nodes": 4,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 0.0,
+      "execution_time_ms": 0.0005,
+      "total_trials": 20,
+      "successful_signings": 0,
+      "failed_signings": 20
+    },
+    {
+      "available_nodes": 2,
+      "offline_nodes": 3,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 0.0,
+      "execution_time_ms": 0.0004,
+      "total_trials": 20,
+      "successful_signings": 0,
+      "failed_signings": 20
+    },
+    {
+      "available_nodes": 3,
+      "offline_nodes": 2,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "execution_time_ms": 0.037,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    },
+    {
+      "available_nodes": 4,
+      "offline_nodes": 1,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "execution_time_ms": 0.035,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    },
+    {
+      "available_nodes": 5,
+      "offline_nodes": 0,
+      "total_nodes": 5,
+      "threshold": 3,
+      "success_rate": 1.0,
+      "execution_time_ms": 0.0373,
+      "total_trials": 20,
+      "successful_signings": 20,
+      "failed_signings": 0
+    }
+  ]
+}

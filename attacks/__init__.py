@@ -2,8 +2,8 @@
 Attacks package for Byzantine behavior simulation.
 """
 
-from malicious_share import MaliciousShareAttacker
-from invalid_signature import InvalidSignatureAttacker
-from node_failure import NodeFailureSimulator
+from attacks.malicious_share import MaliciousShareAttacker
+from attacks.invalid_signature import InvalidSignatureAttacker
+from attacks.node_failure import NodeFailureSimulator
 
 __all__ = ['MaliciousShareAttacker', 'InvalidSignatureAttacker', 'NodeFailureSimulator']

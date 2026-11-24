@@ -22,7 +22,7 @@ class NodeManager:
     possessing the complete private key.
     """
 
-    def __init__(self, total_nodes: int = 5, threshold: int = 3, host: str = "127.0.0.1"):
+    def __init__(self, total_nodes: int = 5, threshold: int = 3, host: str = "127.0.0.1", base_port: int = 8000):
         """
         Initialize the NodeManager.
 
@@ -30,12 +30,13 @@ class NodeManager:
             total_nodes: Total number of nodes (n)
             threshold: Minimum signing threshold (k)
             host: Host address for all nodes
+            base_port: Starting port for nodes
         """
         self.total_nodes = total_nodes
         self.threshold = threshold
         self.host = host
         self.nodes: Dict[int, Node] = {}
-        self.base_port = 8000  # Starting port for nodes
+        self.base_port = base_port  # Starting port for nodes
 
     def create_nodes(self) -> Dict[int, Node]:
         """

@@ -15,7 +15,7 @@
 | 1 | Mathematical Foundation & DKG | [phase1_completion_20261125T154657.md](phase1_completion_20261125T154657.md) | ✅ Reverified |
 | 2 | TCP Networking — framing + DKG over TCP | [phase2_completion_20261125T152427.md](phase2_completion_20261125T152427.md) | ✅ Done |
 | 3 | VSS — real EC Feldman verification | [phase3_completion_20261125T155639.md](phase3_completion_20261125T155639.md) | ✅ Done |
-| 4 | Threshold Schnorr / FROST signing | — | ⏳ Pending |
+| 4 | Threshold Schnorr / FROST signing | [phase4_completion_20261125T161033.md](phase4_completion_20261125T161033.md) | ✅ Done |
 | 5 | Partial signature verification & aggregation | — | ⏳ Pending |
 | 6 | Byzantine fault detection | — | ⏳ Pending |
 | 8 | Benchmarks & research paper accuracy | — | ⏳ Pending |
@@ -38,4 +38,4 @@
 - `DKGResult` contains zero private key material
 - `Node.__dkg_*` attributes are name-mangled (not externally accessible)
 - Master secret `Σ a_{i,0}` is never computed or stored anywhere in production code
-- All 21 existing tests pass after every change
+- All tests for completed phases pass after every change (42 currently)

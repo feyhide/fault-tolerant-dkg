@@ -18,7 +18,6 @@ from nodes.node_manager import NodeManager
 from nodes.node import NodeStatus
 from dkg.key_generation import DistributedKeyGeneration
 from signatures.threshold_signing import ThresholdSchnorr, Signature
-from signatures.final_verification import SignatureVerifier
 from attacks.invalid_signature import InvalidSignatureAttacker
 from attacks.malicious_share import MaliciousShareAttacker
 from attacks.node_failure import NodeFailureSimulator
@@ -37,7 +36,6 @@ class ThresholdCryptoCLI:
         self.node_manager: Optional[NodeManager] = None
         self.dkg: Optional[DistributedKeyGeneration] = None
         self.signer: Optional[ThresholdSchnorr] = None
-        self.verifier: Optional[SignatureVerifier] = None
 
         self.collective_public_key: Optional[str] = None
         self.last_signature: Optional[Signature] = None
@@ -164,14 +162,32 @@ class ThresholdCryptoCLI:
         if not self.node_manager or not self.dkg_completed:
             print("\n[!] DKG must be completed before signing. Running DKG now...")
             self.execute_dkg()
+        if not self.dkg_completed or not self.node_manager:
+            return
 
-        # The current threshold-signing implementation accepts a dictionary of
-        # raw private shares. Passing node-local DKG shares into it would make
-        # this controller collect every share, so keep that unsafe integration
-        # disabled until signing can run inside each node.
-        print("\n[!] Threshold signing is unavailable through the controller: its current implementation requires centralized private shares.")
-        print("    DKG shares remain local to each node.")
-        return
+        message_input = input("\nEnter message to sign [default: 'Authorize Distributed Payment #1042']: ").strip()
+        message = message_input if message_input else "Authorize Distributed Payment #1042"
+        nodes = self.node_manager.get_all_nodes()
+        self.signer = ThresholdSchnorr(threshold=self.threshold, total_nodes=self.total_nodes)
+        try:
+            signature, partials = self.signer.execute_signing(
+                message=message,
+                participants=nodes,
+                public_key=self.collective_public_key,
+            )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            print(f"\n[ERROR] Threshold signing aborted: {exc}")
+            return
+
+        self.last_signature = signature
+        self.last_message = message
+        print("\n" + "=" * 65)
+        print("THRESHOLD SCHNORR SIGNATURE GENERATED")
+        print("=" * 65)
+        print(f"Message: \"{message}\"")
+        print(f"Participants: {sorted(partials)}")
+        print(f"Signature R: {signature.r}")
+        print(f"Signature s: {signature.s}")
 
     def verify_signature(self):
         """Option 6: Verify Digital Signature."""
@@ -179,14 +195,17 @@ class ThresholdCryptoCLI:
             print("\n[!] No signature has been generated yet. Run Option 5 first.")
             return
 
-        if not self.verifier:
-            self.verifier = SignatureVerifier()
+        if not self.signer:
+            print("\n[!] No FROST signing session is available for verification.")
+            return
 
         print("\n--> Verifying Threshold Schnorr Signature against Collective Public Key...")
         print(f"Message: \"{self.last_message}\"")
         print(f"Public Key: {self.collective_public_key}")
 
-        is_valid = self.verifier.verify(self.last_signature, self.last_message, self.collective_public_key)
+        is_valid = self.signer.verify_signature(
+            self.last_signature, self.last_message, self.collective_public_key
+        )
         print(f"\nVerification Result: {'[SUCCESS] Signature is VALID ✓' if is_valid else '[FAILED] Signature is INVALID ✗'}")
 
         # Prompt for tamper test
@@ -194,7 +213,9 @@ class ThresholdCryptoCLI:
         if tamper == 'y':
             tampered_msg = self.last_message + " [TAMPERED]"
             print(f"\nTesting verification with modified message: \"{tampered_msg}\"")
-            tamper_valid = self.verifier.verify(self.last_signature, tampered_msg, self.collective_public_key)
+            tamper_valid = self.signer.verify_signature(
+                self.last_signature, tampered_msg, self.collective_public_key
+            )
             print(f"Tamper Verification Result: {'[UNEXPECTED PASS]' if tamper_valid else '[CORRECTLY REJECTED ✓]'}")
 
     def simulate_byzantine(self):

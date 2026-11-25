@@ -1,162 +1,97 @@
-"""
-Nonce Generation for Threshold Schnorr Signatures
+"""Fresh two-scalar signing nonces for FROST participants."""
 
-This module implements nonce generation for the FROST (Flexible Round-Optimized Schnorr Threshold)
-signing protocol. Nonces are critical for signature security and must never be reused.
+import secrets
+from dataclasses import dataclass, field
 
-FROST requires each participant to generate a fresh signing nonce for each signature round.
-"""
-
-import random
-import sys
-import os
-from typing import Tuple
-from dataclasses import dataclass
-
-# Add parent directory to path for imports
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dkg.curve import ECPoint, G, SECP256K1_N
+from signatures.frost import hash_to_scalar, serialize_scalar
 
 
-@dataclass
+@dataclass(frozen=True)
 class Nonce:
-    """A signing nonce with its commitment."""
-    nonce_value: int
-    commitment: int
+    """FROST hiding/binding nonces and their public commitments.
+
+    Secret nonce scalars are excluded from repr so logging a Nonce is safe.
+    Participants should retain this object locally and publish only the
+    commitment points.
+    """
+
     participant_id: int
+    hiding_nonce: int = field(repr=False)
+    binding_nonce: int = field(repr=False)
+    hiding_commitment: ECPoint
+    binding_commitment: ECPoint
+
+    @property
+    def nonce_value(self) -> int:
+        """Legacy benchmark accessor for the hiding nonce."""
+        return self.hiding_nonce
+
+    @property
+    def commitment(self) -> ECPoint:
+        """Legacy benchmark accessor for the hiding commitment point."""
+        return self.hiding_commitment
 
 
 class NonceGenerator:
-    """
-    Generates nonces for threshold Schnorr signing.
+    """Generate one-use FROST nonce pairs using fresh OS randomness."""
 
-    In FROST, each participant generates a random nonce and commits to it
-    before revealing the actual nonce value. This prevents nonce reuse attacks.
-    """
+    def __init__(self, prime: int = SECP256K1_N):
+        if prime != SECP256K1_N:
+            raise ValueError("FROST nonce field must equal secp256k1 group order n")
+        self.prime = SECP256K1_N
+        self.used_nonces: set[int] = set()
 
-    def __init__(self, prime: int):
-        """
-        Initialize the nonce generator.
+    def _nonce(self, secret_share: int) -> int:
+        if isinstance(secret_share, bool) or not isinstance(secret_share, int):
+            raise ValueError("secret share must be a scalar")
+        if not 0 <= secret_share < self.prime:
+            raise ValueError("secret share is outside the scalar field")
+        while True:
+            fresh_randomness = secrets.token_bytes(32)
+            nonce = hash_to_scalar(fresh_randomness + serialize_scalar(secret_share), b"nonce")
+            if nonce != 0:
+                return nonce
 
-        Args:
-            prime: The prime defining the finite field
-        """
-        self.prime = prime
-        self.used_nonces: set = set()  # Track used nonces to prevent reuse
+    def generate_nonce(self, participant_id: int, secret_share: int = 0) -> Nonce:
+        """Generate and retain-check a fresh pair of non-zero nonce scalars."""
+        if isinstance(participant_id, bool) or not isinstance(participant_id, int):
+            raise ValueError("participant ID must be a non-zero scalar")
+        if not 1 <= participant_id < self.prime:
+            raise ValueError("participant ID must be a non-zero scalar")
 
-    def generate_nonce(self, participant_id: int) -> Nonce:
-        """
-        Generate a fresh nonce and its commitment.
-
-        Args:
-            participant_id: ID of the participant generating the nonce
-
-        Returns:
-            Nonce with nonce_value and commitment
-        """
-        # Generate random nonce value
-        nonce_value = random.randint(1, self.prime - 1)
-
-        # Ensure nonce hasn't been used (defensive check)
-        while nonce_value in self.used_nonces:
-            nonce_value = random.randint(1, self.prime - 1)
-
-        # Mark nonce as used
-        self.used_nonces.add(nonce_value)
-
-        # Generate commitment (in production: C = G * nonce)
-        # For this implementation: hash-based commitment
-        commitment = self._generate_commitment(nonce_value, participant_id)
-
+        pair = (self._nonce(secret_share), self._nonce(secret_share))
+        while pair[0] in self.used_nonces or pair[1] in self.used_nonces or pair[0] == pair[1]:
+            pair = (self._nonce(secret_share), self._nonce(secret_share))
+        self.used_nonces.update(pair)
         return Nonce(
-            nonce_value=nonce_value,
-            commitment=commitment,
-            participant_id=participant_id
+            participant_id=participant_id,
+            hiding_nonce=pair[0],
+            binding_nonce=pair[1],
+            hiding_commitment=pair[0] * G,
+            binding_commitment=pair[1] * G,
         )
 
-    def _generate_commitment(self, nonce_value: int, participant_id: int) -> int:
-        """
-        Generate a commitment for the nonce.
-
-        In production with EC: C = G * nonce (EC point multiplication)
-        For this implementation: hash-based commitment
-
-        Args:
-            nonce_value: The nonce value
-            participant_id: The participant ID
-
-        Returns:
-            Commitment value
-        """
-        import hashlib
-        data = f"{nonce_value}:{participant_id}".encode('utf-8')
-        hash_value = int(hashlib.sha256(data).hexdigest(), 16)
-        return hash_value % self.prime
-
     def verify_commitment(self, nonce: Nonce) -> bool:
-        """
-        Verify that a nonce matches its commitment.
-
-        Args:
-            nonce: The nonce to verify
-
-        Returns:
-            True if commitment matches nonce value
-        """
-        expected_commitment = self._generate_commitment(nonce.nonce_value, nonce.participant_id)
-        return expected_commitment == nonce.commitment
+        """Check both public nonce commitments against their secret scalars."""
+        return (
+            isinstance(nonce, Nonce)
+            and nonce.hiding_commitment == nonce.hiding_nonce * G
+            and nonce.binding_commitment == nonce.binding_nonce * G
+        )
 
     def reset(self):
-        """Reset the used nonces tracking (for testing only)."""
+        """Clear local reuse tracking; intended only for isolated tests."""
         self.used_nonces.clear()
 
 
 def test_nonce_generation():
-    """
-    Test the nonce generation implementation.
-    """
-    print("=" * 60)
-    print("Testing Nonce Generation")
-    print("=" * 60)
-
-    import sys
-    import os
-    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from dkg.polynomial import ShamirSecretSharing
-
-    # Initialize
-    prime = ShamirSecretSharing.FIELD_PRIME
-    generator = NonceGenerator(prime)
-
-    print(f"\n1. Generating nonces for 5 participants:")
-    nonces = []
-    for i in range(1, 6):
-        nonce = generator.generate_nonce(i)
-        nonces.append(nonce)
-        print(f"   Participant {i}: nonce={nonce.nonce_value}, commitment={nonce.commitment}")
-
-    print(f"\n2. Verifying commitments:")
-    for nonce in nonces:
-        is_valid = generator.verify_commitment(nonce)
-        print(f"   Participant {nonce.participant_id}: {'VALID' if is_valid else 'INVALID'}")
-
-    print(f"\n3. Testing nonce uniqueness:")
-    nonce_values = [n.nonce_value for n in nonces]
-    if len(set(nonce_values)) == len(nonce_values):
-        print(f"   All nonces are unique")
-    else:
-        print(f"   ERROR: Duplicate nonces detected!")
-
-    print(f"\n4. Testing nonce reuse prevention:")
-    participant_1 = nonces[0]
-    new_nonce = generator.generate_nonce(participant_1.participant_id)
-    if new_nonce.nonce_value != participant_1.nonce_value:
-        print(f"   New nonce generated (different from previous)")
-    else:
-        print(f"   ERROR: Nonce reused!")
-
-    print("\n" + "=" * 60)
-    print("Nonce Generation test completed!")
-    print("=" * 60)
+    """Small redacted smoke test for nonce generation."""
+    generator = NonceGenerator()
+    nonces = [generator.generate_nonce(i, secret_share=i) for i in range(1, 6)]
+    assert all(generator.verify_commitment(nonce) for nonce in nonces)
+    assert len({(n.hiding_nonce, n.binding_nonce) for n in nonces}) == len(nonces)
+    print("Generated and verified five unique FROST nonce pairs [VALUES REDACTED]")
 
 
 if __name__ == "__main__":

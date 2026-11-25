@@ -149,6 +149,8 @@ class Node:
         self.__dkg_polynomial = None
         self.__dkg_received_shares: Dict[int, int] = {}
         self.__dkg_prime: Optional[int] = None
+        self.__frost_nonces: Dict[str, Any] = {}
+        self.__frost_nonce_generator = None
 
         # Networking
         self.server_socket: Optional[socket.socket] = None
@@ -556,6 +558,105 @@ class Node:
             self.public_key = collective_pk_hex
             self.public_key_share = pub_share_hex
             return collective_pk_hex, pub_share_hex
+
+    # ------------------------------------------------------------------
+    # Node-local FROST signing operations
+    # ------------------------------------------------------------------
+
+    def frost_commit(self, session_id: str) -> tuple[str, str]:
+        """Create and retain one FROST nonce pair; return only public points."""
+        from signatures.nonce_generation import NonceGenerator
+
+        with self.lock:
+            if self.status != NodeStatus.ONLINE:
+                raise RuntimeError(f"Node {self.config.node_id} is not online for FROST signing")
+            if self.__private_key_share is None:
+                raise RuntimeError(f"Node {self.config.node_id} has no DKG key share")
+            if not isinstance(session_id, str) or not session_id or session_id in self.__frost_nonces:
+                raise ValueError("FROST session ID must be unique and non-empty")
+            if self.__frost_nonce_generator is None:
+                self.__frost_nonce_generator = NonceGenerator(self.__dkg_prime)
+            nonce = self.__frost_nonce_generator.generate_nonce(
+                self.config.node_id, self.__private_key_share
+            )
+            self.__frost_nonces[session_id] = nonce
+            return nonce.hiding_commitment.to_hex(), nonce.binding_commitment.to_hex()
+
+    def frost_sign_share(
+        self,
+        session_id: str,
+        message: bytes,
+        collective_public_key: str,
+        commitment_list: Dict[int, tuple[str, str]],
+        threshold: int,
+    ) -> int:
+        """Consume a local nonce pair and return this node's public FROST share."""
+        from dkg.curve import ECPoint, G, SECP256K1_N
+        from signatures.frost import (
+            compute_binding_factors,
+            compute_challenge,
+            compute_group_commitment,
+            derive_interpolating_value,
+        )
+
+        with self.lock:
+            nonce = self.__frost_nonces.pop(session_id, None)
+            secret_share = self.__private_key_share
+            own_public_key = self.public_key
+            own_public_share = self.public_key_share
+            online = self.status == NodeStatus.ONLINE
+        if nonce is None or secret_share is None:
+            raise RuntimeError("FROST nonce or DKG share is unavailable")
+        if not online:
+            raise RuntimeError("FROST signer went offline before round two")
+
+        if not isinstance(message, bytes):
+            raise TypeError("FROST message must be bytes")
+        if own_public_key != collective_public_key:
+            raise ValueError("FROST group public key does not match this node's DKG key")
+        if threshold != self.config.threshold:
+            raise ValueError("FROST threshold does not match this node's DKG configuration")
+        if (not isinstance(commitment_list, dict)
+                or not self.config.threshold <= len(commitment_list) <= self.config.total_nodes):
+            raise ValueError("FROST commitment list size is outside the configured bounds")
+        if self.config.node_id not in commitment_list:
+            raise ValueError("FROST commitment list does not include this signer")
+
+        public_key = ECPoint.from_hex(collective_public_key)
+        if own_public_share is None or secret_share * G != ECPoint.from_hex(own_public_share):
+            raise ValueError("Local DKG private and public key shares are inconsistent")
+        parsed_commitments: Dict[int, tuple[ECPoint, ECPoint]] = {}
+        for participant_id, pair in commitment_list.items():
+            if (isinstance(participant_id, bool) or not isinstance(participant_id, int)
+                    or not 1 <= participant_id <= self.config.total_nodes
+                    or not isinstance(pair, (tuple, list)) or len(pair) != 2):
+                raise ValueError("Malformed FROST participant commitment")
+            hiding = ECPoint.from_hex(pair[0])
+            binding = ECPoint.from_hex(pair[1])
+            if hiding.is_infinity() or binding.is_infinity():
+                raise ValueError("FROST nonce commitments cannot be the identity point")
+            parsed_commitments[participant_id] = (hiding, binding)
+
+        own_pair = parsed_commitments[self.config.node_id]
+        if own_pair != (nonce.hiding_commitment, nonce.binding_commitment):
+            raise ValueError("FROST commitment list does not match this signer's nonce")
+
+        participants = sorted(parsed_commitments)
+        binding_factors = compute_binding_factors(public_key, parsed_commitments, message)
+        group_commitment = compute_group_commitment(parsed_commitments, binding_factors)
+        challenge = compute_challenge(group_commitment, public_key, message)
+        lagrange = derive_interpolating_value(participants, self.config.node_id)
+
+        return (
+            nonce.hiding_nonce
+            + binding_factors[self.config.node_id] * nonce.binding_nonce
+            + lagrange * secret_share * challenge
+        ) % SECP256K1_N
+
+    def frost_abort(self, session_id: str) -> None:
+        """Discard an unused local FROST nonce after an aborted session."""
+        with self.lock:
+            self.__frost_nonces.pop(session_id, None)
 
     def register_dkg_handlers(self) -> None:
         """

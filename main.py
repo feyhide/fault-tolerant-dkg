@@ -104,7 +104,7 @@ class ThresholdCryptoCLI:
         for nid, node in self.node_manager.get_all_nodes().items():
             addr = f"{node.config.host}:{node.config.port}"
             status = node.get_status().name
-            has_share = "Yes [CONFIDENTIAL]" if node.private_key_share is not None else "No"
+            has_share = "Yes [CONFIDENTIAL]" if node.has_private_key_share() else "No"
             print(f"{nid:<10} {addr:<22} {status:<15} {has_share:<18}")
 
         print("-" * 75)
@@ -128,12 +128,18 @@ class ThresholdCryptoCLI:
         self.dkg.generate_commitments()
         self.dkg.distribute_shares()
         self.dkg.verify_shares()
-        self.dkg.aggregate_contributions()
-        key_shares = self.dkg.calculate_key_shares()
+        if not self.dkg.aggregate_contributions():
+            self.dkg_completed = False
+            print("\n[ERROR] DKG failed: insufficient valid contributors.")
+            return
 
-        node_1 = self.node_manager.get_node(1)
-        if node_1 and node_1.public_key:
-            self.collective_public_key = node_1.public_key
+        results = self.dkg.calculate_key_shares()
+        if not results:
+            self.dkg_completed = False
+            print("\n[ERROR] DKG failed during key share calculation.")
+            return
+
+        self.collective_public_key = self.dkg.collective_public_key
 
         self.dkg_completed = True
         print("\n" + "=" * 65)
@@ -141,7 +147,7 @@ class ThresholdCryptoCLI:
         print("=" * 65)
         print(f"Collective Public Key: {self.collective_public_key}")
         print(f"Total Valid Contributors: {len(self.dkg.valid_contributors)}")
-        print("Private Key Shares: Stored locally in each independent node process.")
+        print("Private Key Shares: Stored locally in each independent node.")
         print("Security Invariant: The complete private key was NEVER assembled centrally.")
 
     def verify_shares(self):

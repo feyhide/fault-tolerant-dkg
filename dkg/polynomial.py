@@ -8,9 +8,11 @@ polynomials over finite fields. It provides functionality for:
 - Lagrange interpolation for secret reconstruction
 """
 
-import random
+import secrets
 from typing import List, Tuple
 from dataclasses import dataclass
+
+from dkg.curve import SECP256K1_N
 
 
 @dataclass
@@ -69,9 +71,10 @@ class ShamirSecretSharing:
     but fewer than k shares reveal no information.
     """
 
-    # Using a large prime for the finite field (recommended for cryptographic use)
-    # This is a 256-bit prime (secp256k1 field prime)
-    FIELD_PRIME = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+    # secp256k1 subgroup order n (prime scalar field for secret shares & keys).
+    # FIELD_PRIME is kept as an alias for backwards compatibility.
+    GROUP_ORDER = SECP256K1_N
+    FIELD_PRIME = GROUP_ORDER
 
     def __init__(self, threshold: int, total_shares: int, prime: int = None):
         """
@@ -80,7 +83,7 @@ class ShamirSecretSharing:
         Args:
             threshold: Minimum number of shares needed to reconstruct (k)
             total_shares: Total number of shares to generate (n)
-            prime: The prime defining the finite field (defaults to secp256k1 prime)
+            prime: The prime defining the scalar finite field (defaults to secp256k1 group order)
         """
         if threshold < 1:
             raise ValueError("Threshold must be at least 1")
@@ -89,7 +92,23 @@ class ShamirSecretSharing:
 
         self.threshold = threshold
         self.total_shares = total_shares
-        self.prime = prime if prime else self.FIELD_PRIME
+        self.prime = prime if prime else self.GROUP_ORDER
+
+    def generate_random_scalar(self, allow_zero: bool = False) -> int:
+        """
+        Generate a cryptographically secure random scalar in the finite field.
+
+        Args:
+            allow_zero: If False (default), sample from [1, prime - 1]
+
+        Returns:
+            Random scalar modulo self.prime
+        """
+        if allow_zero:
+            return secrets.randbelow(self.prime)
+        if self.prime <= 2:
+            raise ValueError("Prime must be > 2 to sample non-zero scalar")
+        return secrets.randbelow(self.prime - 1) + 1
 
     def generate_polynomial(self, secret: int) -> Polynomial:
         """
@@ -99,7 +118,7 @@ class ShamirSecretSharing:
             secret: The secret to embed as the constant term (a_0)
 
         Returns:
-            A Polynomial object with random coefficients
+            A Polynomial object with cryptographically random coefficients
         """
         if not 0 <= secret < self.prime:
             raise ValueError(f"Secret must be in field [0, {self.prime})")
@@ -107,9 +126,9 @@ class ShamirSecretSharing:
         # Constant term is the secret
         coefficients = [secret]
 
-        # Generate random coefficients for degree 1 to (threshold-1)
+        # Generate cryptographically secure non-zero random coefficients for degree 1 to (threshold-1)
         for _ in range(self.threshold - 1):
-            coeff = random.randint(1, self.prime - 1)
+            coeff = self.generate_random_scalar(allow_zero=False)
             coefficients.append(coeff)
 
         return Polynomial(coefficients, self.prime)
@@ -152,6 +171,11 @@ class ShamirSecretSharing:
             raise ValueError("x_coords and y_coords must have the same length")
         if len(x_coords) == 0:
             raise ValueError("At least one point is required")
+        if len(set(x_coords)) != len(x_coords):
+            raise ValueError("x_coords must be distinct")
+        for xi in x_coords:
+            if not 0 <= xi < prime:
+                raise ValueError(f"x coordinate {xi} not in field [0, {prime})")
 
         # Handle single point case
         if len(x_coords) == 1:

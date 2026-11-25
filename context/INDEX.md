@@ -1,0 +1,41 @@
+# Project Context Index — Fault-Tolerant DKG & Threshold Signatures
+**Project:** `D:\New folder\fault-tolerant-dkg`  
+**Configuration:** 3-of-5 threshold (threshold=3, total_nodes=5), secp256k1
+
+> This folder is the authoritative progress log for AI agents picking up this project.  
+> Read the latest phase file before doing any work. Each file is named  
+> `phase<N>_completion_<ISO8601timestamp>.md`.
+
+---
+
+## Phase Completion Log
+
+| Phase | Topic | File | Status |
+|-------|-------|------|--------|
+| 1 | Mathematical Foundation & DKG | [phase1_completion_20261125T154657.md](phase1_completion_20261125T154657.md) | ✅ Reverified |
+| 2 | TCP Networking — framing + DKG over TCP | [phase2_completion_20261125T152427.md](phase2_completion_20261125T152427.md) | ✅ Done |
+| 3 | VSS — real EC Feldman verify_share | In progress (`vss/commitments.py` has an intentional working-tree edit) | 🚧 Started |
+| 4 | Threshold Schnorr / FROST signing | — | ⏳ Pending |
+| 5 | Partial signature verification & aggregation | — | ⏳ Pending |
+| 6 | Byzantine fault detection | — | ⏳ Pending |
+| 8 | Benchmarks & research paper accuracy | — | ⏳ Pending |
+
+---
+
+## Quick-Start for a New Agent
+
+1. Read `README.md` in the project root for the overall architecture.
+2. Read the **latest** completion file in this folder (highest phase number / latest timestamp).
+3. Run `python -m pytest tests/ -v` — all tests from completed phases must still pass before touching anything.
+4. Never modify modules that belong to a future phase (see the "Do NOT modify" list in each completion file).
+5. After finishing a phase, write a new `phase<N>_completion_<ISO8601timestamp>.md` here and update this index.
+
+---
+
+## Invariants That Must Never Break
+
+- `FIELD_PRIME == SECP256K1_N` (group order n, not base field p)
+- `DKGResult` contains zero private key material
+- `Node.__dkg_*` attributes are name-mangled (not externally accessible)
+- Master secret `Σ a_{i,0}` is never computed or stored anywhere in production code
+- All 21 existing tests pass after every change

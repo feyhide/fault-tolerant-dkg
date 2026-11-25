@@ -102,14 +102,15 @@ class TestDKGPhase1:
                 expected_y_i = _expected_public_share_from_commitments(
                     nid, dkg.valid_contributors, dkg.commitments
                 )
-                assert (node.private_key_share * G) == expected_y_i
+                share = getattr(node, "_Node__private_key_share")
+                assert (share * G) == expected_y_i
                 assert node.public_key_share == expected_y_i.to_hex()
 
             # C (isolated mathematical test): All 10 subsets of 3 shares reconstruct the
             # exact same non-zero secret matching collective_public_key
             sss = ShamirSecretSharing(threshold=3, total_shares=5, prime=SECP256K1_N)
             all_node_shares = [
-                (nid, manager.get_node(nid).private_key_share) for nid in range(1, 6)
+                (nid, getattr(manager.get_node(nid), "_Node__private_key_share")) for nid in range(1, 6)
             ]
             reconstructed_secrets = {
                 sss.reconstruct_secret(list(combo))
@@ -168,6 +169,7 @@ class TestDKGPhase1:
             assert not hasattr(dkg, "shares_distributed")
             assert not hasattr(dkg, "shares_received")
             assert not hasattr(dkg, "total_secret")
+            assert not hasattr(dkg, "sss")
 
             for res in results.values():
                 assert isinstance(res, DKGResult)
@@ -177,9 +179,11 @@ class TestDKGPhase1:
 
             # F: No individual private key share appears anywhere in stdout
             for node in manager.get_all_nodes().values():
-                assert node.private_key_share is not None
-                assert str(node.private_key_share) not in captured.out
-                assert hex(node.private_key_share) not in captured.out
+                assert not hasattr(node, "private_key_share")
+                share = getattr(node, "_Node__private_key_share")
+                assert share is not None
+                assert str(share) not in captured.out
+                assert hex(share) not in captured.out
         finally:
             manager.stop_all_nodes()
 
@@ -221,7 +225,10 @@ class TestDKGPhase1:
 
             # Verify remaining 4 nodes' shares are mathematically consistent
             sss = ShamirSecretSharing(threshold=3, total_shares=5, prime=SECP256K1_N)
-            honest_shares = [(nid, manager.get_node(nid).private_key_share) for nid in [2, 3, 4, 5]]
+            honest_shares = [
+                (nid, getattr(manager.get_node(nid), "_Node__private_key_share"))
+                for nid in [2, 3, 4, 5]
+            ]
             secrets_set = {
                 sss.reconstruct_secret(list(combo))
                 for combo in itertools.combinations(honest_shares, 3)

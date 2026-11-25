@@ -244,7 +244,7 @@ def test_shamir_secret_sharing():
     secret = 1234567890123456789012345678901234567890
 
     print(f"\nConfiguration: {threshold}-of-{total_shares}")
-    print(f"Secret: {secret}")
+    print("Secret: [REDACTED]")
 
     # Initialize scheme
     sss = ShamirSecretSharing(threshold, total_shares)
@@ -252,28 +252,26 @@ def test_shamir_secret_sharing():
     # Generate shares
     print("\n1. Generating shares...")
     shares = sss.generate_shares(secret)
-    print(f"   Generated {len(shares)} shares:")
-    for i, (x, y) in enumerate(shares, 1):
-        print(f"   Share {i}: (x={x}, y={y})")
+    print(f"   Generated {len(shares)} shares [VALUES REDACTED]")
 
     # Test reconstruction with exactly threshold shares
     print(f"\n2. Reconstructing with exactly {threshold} shares...")
     subset = shares[:threshold]
     reconstructed = sss.reconstruct_secret(subset)
-    print(f"   Reconstructed secret: {reconstructed}")
+    print("   Reconstructed secret: [REDACTED]")
     print(f"   Match: {reconstructed == secret}")
 
     # Test reconstruction with more than threshold shares
     print(f"\n3. Reconstructing with {threshold + 1} shares...")
     subset = shares[:threshold + 1]
     reconstructed = sss.reconstruct_secret(subset)
-    print(f"   Reconstructed secret: {reconstructed}")
+    print("   Reconstructed secret: [REDACTED]")
     print(f"   Match: {reconstructed == secret}")
 
     # Test reconstruction with all shares
     print(f"\n4. Reconstructing with all {total_shares} shares...")
     reconstructed = sss.reconstruct_secret(shares)
-    print(f"   Reconstructed secret: {reconstructed}")
+    print("   Reconstructed secret: [REDACTED]")
     print(f"   Match: {reconstructed == secret}")
 
     # Test failure with insufficient shares
@@ -292,7 +290,7 @@ def test_shamir_secret_sharing():
     for combo in combinations(shares, threshold):
         reconstructed = sss.reconstruct_secret(list(combo))
         if reconstructed != secret:
-            print(f"   ERROR: Combination failed!")
+            print("   ERROR: Combination failed!")
             break
     else:
         print(f"   All {len(list(combinations(shares, threshold)))} combinations successful!")

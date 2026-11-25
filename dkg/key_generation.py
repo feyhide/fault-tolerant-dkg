@@ -25,7 +25,6 @@ from dataclasses import dataclass
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dkg.curve import ECPoint, SECP256K1_N
-from dkg.polynomial import ShamirSecretSharing
 from nodes.node import NodeStatus
 from vss.verification import VSSVerifier
 
@@ -88,8 +87,6 @@ class DistributedKeyGeneration:
         self.threshold = threshold
         self.total_nodes = total_nodes
         self.prime = SECP256K1_N
-        self.sss = ShamirSecretSharing(threshold, total_nodes, prime=self.prime)
-
         # Public DKG state only (no polynomials, no private shares, no total secret)
         self.participating_nodes: List[int] = []
         self.commitments: Dict[int, DKGCommitment] = {}

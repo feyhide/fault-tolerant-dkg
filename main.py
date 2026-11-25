@@ -165,34 +165,13 @@ class ThresholdCryptoCLI:
             print("\n[!] DKG must be completed before signing. Running DKG now...")
             self.execute_dkg()
 
-        msg_input = input("\nEnter message to sign [default: 'Authorize Distributed Payment #1042']: ").strip()
-        message = msg_input if msg_input else "Authorize Distributed Payment #1042"
-
-        # Collect shares from online nodes
-        shares = {}
-        for nid, node in self.node_manager.get_all_nodes().items():
-            if node.get_status() == NodeStatus.ONLINE and node.private_key_share is not None:
-                shares[nid] = node.private_key_share
-
-        if len(shares) < self.threshold:
-            print(f"\n[ERROR] Insufficient eligible participants ({len(shares)} < {self.threshold}). Signing aborted.")
-            return
-
-        self.signer = ThresholdSchnorr(threshold=self.threshold, total_nodes=self.total_nodes)
-        self.verifier = SignatureVerifier(self.signer.prime)
-
-        signature, partial_sigs = self.signer.execute_signing(message, shares, self.collective_public_key)
-
-        self.last_signature = signature
-        self.last_message = message
-
-        print("\n" + "=" * 65)
-        print("THRESHOLD SIGNATURE GENERATED")
-        print("=" * 65)
-        print(f"Message: \"{message}\"")
-        print(f"Participants: {list(partial_sigs.keys())}")
-        print(f"Final Signature (R): {signature.r}")
-        print(f"Final Signature (s): {signature.s}")
+        # The current threshold-signing implementation accepts a dictionary of
+        # raw private shares. Passing node-local DKG shares into it would make
+        # this controller collect every share, so keep that unsafe integration
+        # disabled until signing can run inside each node.
+        print("\n[!] Threshold signing is unavailable through the controller: its current implementation requires centralized private shares.")
+        print("    DKG shares remain local to each node.")
+        return
 
     def verify_signature(self):
         """Option 6: Verify Digital Signature."""

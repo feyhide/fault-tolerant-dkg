@@ -137,7 +137,9 @@ class Node:
         """
         self.config = config
         self.status = NodeStatus.ONLINE
-        self.private_key_share: Optional[int] = None
+        # DKG private scalar material must remain node-local.  Keep it
+        # name-mangled; callers can ask only whether it has been initialized.
+        self.__private_key_share: Optional[int] = None
         self.public_key: Optional[str] = None
         self.public_key_share: Optional[str] = None
         self.shares_received: Dict[int, Any] = {}  # node_id -> share
@@ -370,7 +372,7 @@ class Node:
     def has_private_key_share(self) -> bool:
         """Return whether this node holds a derived private key share."""
         with self.lock:
-            return self.private_key_share is not None
+            return self.__private_key_share is not None
 
     # ------------------------------------------------------------------
     # Node-local DKG operations (private polynomial & shares stay on node)
@@ -389,7 +391,7 @@ class Node:
             self.__dkg_polynomial = None
             self.__dkg_received_shares = {}
             self.__dkg_prime = prime
-            self.private_key_share = None
+            self.__private_key_share = None
             self.public_key = None
             self.public_key_share = None
             self.shares_received = {}
@@ -550,7 +552,7 @@ class Node:
             collective_pk_hex = collective_point.to_hex()
             pub_share_hex = (final_share * G).to_hex()
 
-            self.private_key_share = final_share
+            self.__private_key_share = final_share
             self.public_key = collective_pk_hex
             self.public_key_share = pub_share_hex
             return collective_pk_hex, pub_share_hex

@@ -16,7 +16,7 @@
 | 2 | TCP Networking — framing + DKG over TCP | [phase2_completion_20261125T152427.md](phase2_completion_20261125T152427.md) | ✅ Done |
 | 3 | VSS — real EC Feldman verification | [phase3_completion_20261125T155639.md](phase3_completion_20261125T155639.md) | ✅ Done |
 | 4 | Threshold Schnorr / FROST signing | [phase4_completion_20261125T161033.md](phase4_completion_20261125T161033.md) | ✅ Done |
-| 5 | Partial signature verification & aggregation | — | ⏳ Pending |
+| 5 | Partial signature verification & aggregation | [phase5_completion_20261125T161940.md](phase5_completion_20261125T161940.md) | ✅ Done |
 | 6 | Byzantine fault detection | — | ⏳ Pending |
 | 8 | Benchmarks & research paper accuracy | — | ⏳ Pending |
 

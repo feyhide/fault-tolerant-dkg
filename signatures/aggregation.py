@@ -1,143 +1,111 @@
-"""
-Signature Aggregation
+"""Verified FROST signature-share aggregation for secp256k1."""
 
-This module implements aggregation of partial signatures into a final
-threshold signature. The aggregation combines the partial signatures
-from multiple participants into a single valid Schnorr signature.
-"""
-
-from typing import Dict, List
 from dataclasses import dataclass
-import sys
-import os
+from typing import Dict, List, Tuple, Union
 
-# Add parent directory to path for imports
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-try:
-    from signatures.threshold_signing import Signature, PartialSignature
-except ImportError:
-    from threshold_signing import Signature, PartialSignature
+from dkg.curve import ECPoint, SECP256K1_N
+from signatures.frost import compute_binding_factors, compute_group_commitment
+from signatures.partial_verification import PartialSignatureVerifier, VerificationResult
+from signatures.threshold_signing import PartialSignature, Signature, ThresholdSchnorr
 
 
-@dataclass
+@dataclass(frozen=True)
 class AggregationResult:
-    """Result of signature aggregation."""
+    """A verified aggregate signature and the public participants that made it."""
+
     final_signature: Signature
     participant_count: int
     aggregated_from: List[int]
+    verification_results: Dict[int, VerificationResult]
 
 
 class SignatureAggregator:
-    """
-    Aggregates partial signatures into a final threshold signature.
+    """Verify each partial equation before forming and verifying the final signature."""
 
-    In FROST, the final signature is computed by summing all valid
-    partial signatures: s = Σ σ_i mod n
-    """
+    def __init__(self, threshold: int, total_nodes: int, prime: int = SECP256K1_N):
+        if threshold < 1 or total_nodes < threshold:
+            raise ValueError("Require 1 <= threshold <= total_nodes")
+        if prime != SECP256K1_N:
+            raise ValueError("FROST scalar modulus must equal secp256k1 group order n")
+        self.threshold = threshold
+        self.total_nodes = total_nodes
+        self.prime = SECP256K1_N
+        self.share_verifier = PartialSignatureVerifier(self.prime)
+        self.final_verifier = ThresholdSchnorr(threshold, total_nodes, self.prime)
 
-    def __init__(self, prime):
+    def aggregate(
+        self,
+        partial_signatures: Dict[int, PartialSignature],
+        commitment_list: Dict[int, Tuple[str, str]],
+        public_key_shares: Dict[int, str],
+        group_public_key: str,
+        message: Union[str, bytes],
+    ) -> AggregationResult:
+        """Verify all FROST shares, then aggregate the complete signing package.
+
+        Invalid, missing, duplicate, or below-threshold contributions abort the
+        operation. Removing a signer would require a fresh signing round because
+        the remaining shares are bound to the original commitment list.
         """
-        Initialize the signature aggregator.
+        if not isinstance(partial_signatures, dict) or not isinstance(commitment_list, dict):
+            raise TypeError("FROST shares and commitments must be mappings")
+        if any(
+            isinstance(pid, bool) or not isinstance(pid, int) or not 1 <= pid <= self.total_nodes
+            for pid in partial_signatures
+        ):
+            raise ValueError("FROST participant IDs must be configured non-zero node IDs")
+        participant_ids = sorted(partial_signatures)
+        if len(participant_ids) < self.threshold:
+            raise ValueError("Insufficient valid FROST signature shares: below threshold")
+        if set(participant_ids) != set(commitment_list):
+            raise ValueError("Signature shares must match the complete commitment participant set")
 
-        Args:
-            prime: The prime defining the finite field
-        """
-        self.prime = prime
+        results = self.share_verifier.verify_all_partial_signatures(
+            partial_signatures=partial_signatures,
+            public_key_shares=public_key_shares,
+            commitment_list=commitment_list,
+            group_public_key=group_public_key,
+            message=message,
+            threshold=self.threshold,
+        )
+        invalid_ids = sorted(pid for pid, result in results.items() if not result.is_valid)
+        if invalid_ids:
+            reasons = ", ".join(f"{pid}: {results[pid].reason}" for pid in invalid_ids)
+            raise ValueError(f"FROST signature-share verification failed ({reasons})")
 
-    def aggregate(self, partial_signatures: Dict[int, PartialSignature],
-                  aggregate_nonce: int) -> AggregationResult:
-        """
-        Aggregate partial signatures into a final signature.
-
-        Args:
-            partial_signatures: Dict of participant_id -> PartialSignature
-            aggregate_nonce: The aggregate nonce commitment (R)
-
-        Returns:
-            AggregationResult with final signature
-        """
-        # Sum all partial signatures
-        final_s = sum(ps.signature_share for ps in partial_signatures.values()) % self.prime
-
-        # Create final signature
-        final_signature = Signature(r=aggregate_nonce, s=final_s)
+        message_bytes = message.encode("utf-8") if isinstance(message, str) else message
+        group_key = ECPoint.from_hex(group_public_key)
+        commitments = {
+            pid: (ECPoint.from_hex(pair[0]), ECPoint.from_hex(pair[1]))
+            for pid, pair in commitment_list.items()
+        }
+        binding_factors = compute_binding_factors(group_key, commitments, message_bytes)
+        group_commitment = compute_group_commitment(commitments, binding_factors)
+        aggregate_s = sum(partial_signatures[pid].signature_share for pid in participant_ids) % self.prime
+        final_signature = Signature(r=group_commitment.to_hex(), s=aggregate_s)
+        if not self.final_verifier.verify_signature(final_signature, message_bytes, group_public_key):
+            raise ValueError("Aggregated FROST signature failed Schnorr verification")
 
         return AggregationResult(
             final_signature=final_signature,
-            participant_count=len(partial_signatures),
-            aggregated_from=list(partial_signatures.keys())
+            participant_count=len(participant_ids),
+            aggregated_from=participant_ids,
+            verification_results=results,
         )
 
-    def aggregate_with_verification(self, partial_signatures: Dict[int, PartialSignature],
-                                    aggregate_nonce: int, valid_participants: List[int]) -> AggregationResult:
-        """
-        Aggregate only valid partial signatures.
-
-        Args:
-            partial_signatures: Dict of participant_id -> PartialSignature
-            aggregate_nonce: The aggregate nonce commitment (R)
-            valid_participants: List of valid participant IDs
-
-        Returns:
-            AggregationResult with final signature
-        """
-        # Filter to only valid participants
-        valid_sigs = {pid: sig for pid, sig in partial_signatures.items() if pid in valid_participants}
-
-        # Check we have enough participants
-        if len(valid_sigs) < 1:
-            raise ValueError("No valid partial signatures to aggregate")
-
-        # Aggregate
-        return self.aggregate(valid_sigs, aggregate_nonce)
-
-
-def test_aggregation():
-    """
-    Test the signature aggregation.
-    """
-    print("=" * 60)
-    print("Testing Signature Aggregation")
-    print("=" * 60)
-
-    import sys
-    import os
-    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from dkg.polynomial import ShamirSecretSharing
-
-    # Initialize
-    prime = ShamirSecretSharing.FIELD_PRIME
-    aggregator = SignatureAggregator(prime)
-
-    # Create test partial signatures
-    partial_signatures = {
-        1: PartialSignature(participant_id=1, signature_share=100, nonce_commitment=500),
-        2: PartialSignature(participant_id=2, signature_share=200, nonce_commitment=600),
-        3: PartialSignature(participant_id=3, signature_share=300, nonce_commitment=700)
-    }
-
-    aggregate_nonce = 1000
-
-    print(f"\n1. Aggregating {len(partial_signatures)} partial signatures:")
-    result = aggregator.aggregate(partial_signatures, aggregate_nonce)
-
-    print(f"   Final signature: (r={result.final_signature.r}, s={result.final_signature.s})")
-    print(f"   Participant count: {result.participant_count}")
-    print(f"   Aggregated from: {result.aggregated_from}")
-
-    print(f"\n2. Aggregating with verification (only participants 1 and 2):")
-    valid_participants = [1, 2]
-    result = aggregator.aggregate_with_verification(partial_signatures, aggregate_nonce, valid_participants)
-
-    print(f"   Final signature: (r={result.final_signature.r}, s={result.final_signature.s})")
-    print(f"   Participant count: {result.participant_count}")
-    print(f"   Aggregated from: {result.aggregated_from}")
-
-    print("\n" + "=" * 60)
-    print("Signature Aggregation test completed!")
-    print("=" * 60)
-
-
-if __name__ == "__main__":
-    test_aggregation()
+    def aggregate_with_verification(
+        self,
+        partial_signatures: Dict[int, PartialSignature],
+        commitment_list: Dict[int, Tuple[str, str]],
+        public_key_shares: Dict[int, str],
+        group_public_key: str,
+        message: Union[str, bytes],
+    ) -> AggregationResult:
+        """Explicitly named alias for the verified aggregation path."""
+        return self.aggregate(
+            partial_signatures=partial_signatures,
+            commitment_list=commitment_list,
+            public_key_shares=public_key_shares,
+            group_public_key=group_public_key,
+            message=message,
+        )

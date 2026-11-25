@@ -58,7 +58,8 @@ class Signature:
     def to_bytes(self) -> bytes:
         """Return the RFC 9591 secp256k1 encoding: 33-byte R followed by 32-byte z."""
         point = ECPoint.from_hex(self.r)
-        if point.is_infinity() or not 0 <= self.s < SECP256K1_N:
+        if (point.is_infinity() or isinstance(self.s, bool) or not isinstance(self.s, int)
+                or not 0 <= self.s < SECP256K1_N):
             raise ValueError("Signature contains an invalid point or scalar")
         return bytes.fromhex(point.to_hex()) + self.s.to_bytes(32, "big")
 
@@ -200,10 +201,23 @@ class ThresholdSchnorr:
                     binding_nonce_commitment=commitment_hex[pid][1],
                 )
 
-            aggregate_s = sum(partial.signature_share for partial in partials.values()) % self.prime
-            signature = Signature(r=group_commitment.to_hex(), s=aggregate_s)
-            if not self.verify_signature(signature, message_bytes, public_key):
-                raise ValueError("Aggregated FROST signature failed Schnorr verification")
+            from signatures.aggregation import SignatureAggregator
+
+            public_key_shares = {
+                pid: node.public_key_share for pid, node in selected_nodes.items()
+            }
+            aggregation = SignatureAggregator(
+                threshold=self.threshold,
+                total_nodes=self.total_nodes,
+                prime=self.prime,
+            ).aggregate(
+                partial_signatures=partials,
+                commitment_list=commitment_hex,
+                public_key_shares=public_key_shares,
+                group_public_key=public_key,
+                message=message_bytes,
+            )
+            signature = aggregation.final_signature
 
             print("FROST signing complete; final Schnorr signature verified")
             return signature, partials

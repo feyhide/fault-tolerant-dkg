@@ -172,16 +172,26 @@ class DistributedKeyGeneration:
             self.commitments[node_id] = DKGCommitment(sender_id=node_id, commitments=commit_list)
             print(f"Node {node_id}: Published {len(commit_list)} secp256k1 Feldman commitments")
 
-    def distribute_shares(self):
+    def distribute_shares(self, use_tcp: bool = False):
         """
         Phase 3: Each participating node evaluates shares for all online peers
         and retains its own self-share f_i(i).
+
+        Args:
+            use_tcp: If True, shares are sent via real TCP send_message calls
+                     (requires nodes to be started and peer connections set up,
+                     and DKG handlers to be registered).
+                     If False (default), shares are delivered via direct in-process
+                     method calls — this is used by unit tests and the original
+                     non-networked execution path.
         """
         print("\n" + "=" * 60)
         print("DKG Phase 3: Share Distribution")
         print("=" * 60)
 
         all_nodes = self.node_manager.get_all_nodes()
+        participating_ids = list(self.commitments.keys())
+
         for sender_id in list(self.commitments.keys()):
             sender_node = self.node_manager.get_node(sender_id)
             if not sender_node or sender_node.get_status() != NodeStatus.ONLINE:
@@ -189,9 +199,23 @@ class DistributedKeyGeneration:
                 self.vss_verifier.mark_offline(sender_id)
                 continue
 
-            peer_count = sender_node.dkg_distribute_shares(all_nodes)
+            if use_tcp:
+                # TCP path: shares travel over the real network stack
+                results = sender_node.dkg_distribute_shares_tcp(participating_ids)
+                peer_count = sum(1 for rid, ok in results.items()
+                                 if ok and rid != sender_id)
+                failed = [rid for rid, ok in results.items() if not ok]
+                if failed:
+                    print(f"Node {sender_id}: WARNING — TCP share delivery failed "
+                          f"for nodes {failed}")
+            else:
+                # Direct in-process path (unit tests, local simulation)
+                peer_count = sender_node.dkg_distribute_shares(all_nodes)
+
             self.share_distribution_counts[sender_id] = peer_count
-            print(f"Node {sender_id}: Distributed {peer_count} peer shares (+1 local self-share)")
+            mode_label = "TCP" if use_tcp else "direct"
+            print(f"Node {sender_id}: Distributed {peer_count} peer shares "
+                  f"(+1 local self-share) [{mode_label}]")
 
     def verify_shares(self) -> Dict[int, bool]:
         """
@@ -343,7 +367,10 @@ class DistributedKeyGeneration:
 
     def execute_dkg(self) -> Dict[int, DKGResult]:
         """
-        Execute the complete DKG protocol.
+        Execute the complete DKG protocol using direct in-process method calls.
+
+        This is the standard path used by unit tests and local simulation.
+        For the networked (TCP) path use execute_dkg_tcp().
 
         Returns:
             Dict mapping node_id to public DKGResult
@@ -353,25 +380,16 @@ class DistributedKeyGeneration:
         print("=" * 60)
         print(f"Configuration: {self.threshold}-of-{self.total_nodes}")
 
-        # Phase 1: Generate polynomials locally on each node
         self.generate_polynomials()
-
-        # Phase 2: Generate and validate public EC commitments
         self.generate_commitments()
-
-        # Phase 3: Distribute shares (peer + self-share)
-        self.distribute_shares()
-
-        # Phase 4: Verify shares against public commitments
+        self.distribute_shares(use_tcp=False)
         self.verify_shares()
 
-        # Phase 5: Aggregate contributions
         success = self.aggregate_contributions()
         if not success:
             print("\nDKG FAILED: Insufficient valid contributors")
             return {}
 
-        # Phase 6: Calculate key shares locally and derive collective public key
         results = self.calculate_key_shares()
         if not results:
             print("\nDKG FAILED: Could not finalize key shares")
@@ -388,6 +406,128 @@ class DistributedKeyGeneration:
             print("ERROR: Mismatch in public keys!")
 
         return results
+
+    def execute_dkg_tcp(self) -> Dict[int, DKGResult]:
+        """
+        Execute the complete DKG protocol using real TCP networking.
+
+        Requires:
+          - All participating nodes are started (node.start() called)
+          - Peer connections are set up (node_manager.setup_peer_connections())
+          - DKG handlers registered on every node (node.register_dkg_handlers())
+
+        Phase 2 (commitment broadcast) sends Feldman commitment arrays to all
+        peers via TCP DKG_COMMITMENT messages so that receivers store them in
+        node.commitments_received.
+
+        Phase 3 (share distribution) sends each f_i(j) to peer j via TCP
+        DKG_SHARE messages so that receivers store them in the name-mangled
+        __dkg_received_shares dict — never accessible to the controller.
+
+        Returns:
+            Dict mapping node_id to public DKGResult
+        """
+        print("\n" + "=" * 60)
+        print("STARTING DISTRIBUTED KEY GENERATION (TCP)")
+        print("=" * 60)
+        print(f"Configuration: {self.threshold}-of-{self.total_nodes}")
+
+        # Phase 1 — same as direct path: each node generates polynomial locally
+        self.generate_polynomials()
+
+        # Phase 2 — TCP: generate commitments locally then broadcast via TCP
+        self._generate_and_broadcast_commitments_tcp()
+
+        # Phase 3 — TCP: distribute shares via TCP send_message
+        self.distribute_shares(use_tcp=True)
+
+        # Allow a short settle time for the receiver threads to process messages
+        import time as _time
+        _time.sleep(0.3)
+
+        # Phases 4-6 — same as direct path
+        self.verify_shares()
+
+        success = self.aggregate_contributions()
+        if not success:
+            print("\nDKG FAILED (TCP): Insufficient valid contributors")
+            return {}
+
+        results = self.calculate_key_shares()
+        if not results:
+            print("\nDKG FAILED (TCP): Could not finalize key shares")
+            return {}
+
+        print("\n" + "=" * 60)
+        print("DKG COMPLETED SUCCESSFULLY (TCP)")
+        print("=" * 60)
+
+        public_keys = [r.collective_public_key for r in results.values()]
+        if len(set(public_keys)) == 1:
+            print(f"All nodes agree on collective public key: {public_keys[0]}")
+        else:
+            print("ERROR: Mismatch in public keys!")
+
+        return results
+
+    def _generate_and_broadcast_commitments_tcp(self):
+        """
+        Phase 2 (TCP variant): Each participating node generates its Feldman
+        commitments locally, broadcasts them to all peers via TCP
+        DKG_COMMITMENT messages, and stores them in the controller's public
+        commitment registry.
+
+        Receiving nodes store commitments in node.commitments_received[dealer_id]
+        via the registered _handle_dkg_commitment handler.
+        """
+        import time as _time
+
+        print("\n" + "=" * 60)
+        print("DKG Phase 2: Commitment Generation & TCP Broadcast")
+        print("=" * 60)
+
+        for node_id in self.participating_nodes:
+            node = self.node_manager.get_node(node_id)
+            if not node or node.get_status() != NodeStatus.ONLINE:
+                print(f"Node {node_id} went offline before commitment publication")
+                self.vss_verifier.mark_offline(node_id)
+                continue
+
+            commit_list = node.dkg_generate_commitments()
+            if len(commit_list) != self.threshold:
+                print(f"Node {node_id}: Invalid commitment length ({len(commit_list)} != {self.threshold})")
+                self.vss_verifier.malicious_dealers.add(node_id)
+                self.vss_verifier.eject_dealer(node_id)
+                continue
+
+            try:
+                c0 = ECPoint.from_hex(commit_list[0])
+                if c0.is_infinity():
+                    print(f"Node {node_id}: Rejected zero-secret commitment (C_0 is infinity)")
+                    self.vss_verifier.malicious_dealers.add(node_id)
+                    self.vss_verifier.eject_dealer(node_id)
+                    continue
+                for c_hex in commit_list[1:]:
+                    ECPoint.from_hex(c_hex)
+            except ValueError as exc:
+                print(f"Node {node_id}: Invalid EC commitment ({exc})")
+                self.vss_verifier.malicious_dealers.add(node_id)
+                self.vss_verifier.eject_dealer(node_id)
+                continue
+
+            # Store in controller's public registry
+            self.commitments[node_id] = DKGCommitment(sender_id=node_id, commitments=commit_list)
+            print(f"Node {node_id}: Published {len(commit_list)} secp256k1 Feldman commitments")
+
+            # Broadcast to all peers via TCP
+            broadcast_results = node.broadcast_commitment_tcp(commit_list)
+            sent_ok = sum(1 for ok in broadcast_results.values() if ok)
+            sent_fail = [pid for pid, ok in broadcast_results.items() if not ok]
+            print(f"Node {node_id}: Commitment broadcast — {sent_ok} OK, "
+                  f"failed={sent_fail if sent_fail else 'none'}")
+
+        # Short settle time for receiver threads to store commitments
+        _time.sleep(0.1)
 
 
 def test_dkg():

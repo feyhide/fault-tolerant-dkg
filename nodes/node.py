@@ -4,18 +4,70 @@ Node implementation for distributed threshold cryptography system.
 Each node is an independent process that:
 - Has a unique node ID
 - Maintains its own private key share
-- Communicates with other nodes via TCP
+- Communicates with other nodes via TCP using length-prefix framing
 - Participates in DKG and threshold signing
 - Can simulate disconnection and malicious behavior
+
+TCP Framing Protocol (Phase 2):
+  Every message is prefixed with a 4-byte big-endian unsigned integer
+  that gives the exact byte-length of the JSON payload that follows.
+  This prevents truncation on large DKG messages (256-bit share values,
+  secp256k1 commitment points, etc.).
+
+  Wire format: [4 bytes: uint32 length] [<length> bytes: UTF-8 JSON]
 """
 
 import socket
+import struct
 import threading
 import json
 import time
 from typing import Dict, Optional, Callable, Any
 from dataclasses import dataclass, field
 from enum import Enum
+
+
+# ---------------------------------------------------------------------------
+# Framing helpers (module-level so they can be tested independently)
+# ---------------------------------------------------------------------------
+
+def _send_framed(sock: socket.socket, payload: bytes) -> None:
+    """Send bytes with a 4-byte big-endian length prefix."""
+    header = struct.pack(">I", len(payload))
+    sock.sendall(header + payload)
+
+
+def _recv_framed(sock: socket.socket) -> bytes:
+    """
+    Receive a complete framed message.
+
+    Reads the 4-byte header first, then reads exactly that many bytes,
+    handling partial reads from the OS stream buffer.
+
+    Raises:
+        ConnectionError: if the connection is closed before a full message arrives.
+    """
+    # Read the 4-byte length header
+    header = _recv_exact(sock, 4)
+    if not header:
+        raise ConnectionError("Connection closed before length header")
+    (length,) = struct.unpack(">I", header)
+
+    if length == 0:
+        return b""
+
+    return _recv_exact(sock, length)
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    """Read exactly n bytes from sock, handling partial reads."""
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError(f"Connection closed after {len(buf)} of {n} expected bytes")
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 class NodeStatus(Enum):
@@ -161,37 +213,45 @@ class Node:
 
     def _handle_client(self, client_socket: socket.socket, address: tuple):
         """
-        Handle a client connection.
+        Handle a client connection using length-prefix framing.
+
+        Wire format: [4-byte big-endian length][UTF-8 JSON payload]
+
+        Reads the complete message regardless of size, then dispatches to
+        the registered handler and sends a framed ACK back.
 
         Args:
             client_socket: The client socket
             address: The client address
         """
         try:
-            # Receive message
-            data = client_socket.recv(4096)
+            data = _recv_framed(client_socket)
             if not data:
                 return
 
             message = Message.from_json(data.decode('utf-8'))
 
-            # Verify message is for this node
+            # Verify message is addressed to this node
             if message.receiver_id != self.config.node_id:
-                print(f"Node {self.config.node_id}: Message for node {message.receiver_id}, ignoring")
+                print(f"Node {self.config.node_id}: Message for node "
+                      f"{message.receiver_id}, ignoring")
                 return
 
-            # Handle message
+            # Dispatch to registered handler
             self._handle_message(message)
 
-            # Send acknowledgment
+            # Send framed acknowledgment
             ack = Message(
                 sender_id=self.config.node_id,
                 receiver_id=message.sender_id,
                 message_type="ACK",
                 payload={"original_type": message.message_type}
             )
-            client_socket.send(ack.to_json().encode('utf-8'))
+            _send_framed(client_socket, ack.to_json().encode('utf-8'))
 
+        except ConnectionError as e:
+            # Remote end closed cleanly — not an error worth printing
+            pass
         except Exception as e:
             print(f"Node {self.config.node_id} error handling client: {e}")
         finally:
@@ -222,15 +282,20 @@ class Node:
 
     def send_message(self, receiver_id: int, message_type: str, payload: Dict[str, Any]) -> bool:
         """
-        Send a message to another node.
+        Send a length-prefix-framed JSON message to another node and wait for ACK.
+
+        Wire format (both directions): [4-byte big-endian length][UTF-8 JSON]
+
+        This handles arbitrarily large payloads (DKG share values, Feldman
+        commitment arrays, partial signature data, etc.) without truncation.
 
         Args:
             receiver_id: The ID of the receiving node
-            message_type: The type of message
-            payload: The message payload
+            message_type: The type of message (e.g. "DKG_SHARE", "DKG_COMMITMENT")
+            payload: The message payload dict (must be JSON-serialisable)
 
         Returns:
-            True if sent successfully, False otherwise
+            True if the message was sent and acknowledged, False on any failure.
         """
         if self.status != NodeStatus.ONLINE:
             print(f"Node {self.config.node_id} is not online, cannot send message")
@@ -254,10 +319,11 @@ class Node:
                 payload=payload
             )
 
-            client_socket.send(message.to_json().encode('utf-8'))
+            # Send with length-prefix framing
+            _send_framed(client_socket, message.to_json().encode('utf-8'))
 
-            # Wait for acknowledgment
-            ack_data = client_socket.recv(4096)
+            # Receive framed ACK
+            ack_data = _recv_framed(client_socket)
             ack = Message.from_json(ack_data.decode('utf-8'))
 
             client_socket.close()
@@ -488,6 +554,138 @@ class Node:
             self.public_key = collective_pk_hex
             self.public_key_share = pub_share_hex
             return collective_pk_hex, pub_share_hex
+
+    def register_dkg_handlers(self) -> None:
+        """
+        Register TCP message handlers for DKG protocol messages.
+
+        Message types handled:
+          DKG_COMMITMENT  — a dealer broadcasts its public Feldman commitments
+          DKG_SHARE       — a dealer sends a secret share to this node
+
+        These handlers store the data in the node's local DKG state so that
+        the DKG controller can later call dkg_verify_received_shares() and
+        dkg_finalize_keys() without ever seeing the raw share values.
+        """
+        self.register_handler("DKG_COMMITMENT", self._handle_dkg_commitment)
+        self.register_handler("DKG_SHARE", self._handle_dkg_share)
+
+    def _handle_dkg_commitment(self, message: "Message") -> None:
+        """
+        Handle an incoming DKG_COMMITMENT message.
+
+        Payload schema:
+            { "dealer_id": int, "commitments": [hex_str, ...] }
+        """
+        try:
+            dealer_id = int(message.payload["dealer_id"])
+            commitments = list(message.payload["commitments"])
+            with self.lock:
+                self.commitments_received[dealer_id] = commitments
+        except (KeyError, ValueError, TypeError) as e:
+            print(f"Node {self.config.node_id}: Malformed DKG_COMMITMENT from "
+                  f"node {message.sender_id}: {e}")
+
+    def _handle_dkg_share(self, message: "Message") -> None:
+        """
+        Handle an incoming DKG_SHARE message.
+
+        Payload schema:
+            { "sender_id": int, "share_value": int }
+
+        The share value is stored directly into the name-mangled private DKG
+        state — it is never accessible to the controller.
+        """
+        try:
+            sender_id = int(message.payload["sender_id"])
+            share_value = int(message.payload["share_value"])
+            self.dkg_receive_share(sender_id=sender_id, share_value=share_value)
+        except (KeyError, ValueError, TypeError) as e:
+            print(f"Node {self.config.node_id}: Malformed DKG_SHARE from "
+                  f"node {message.sender_id}: {e}")
+
+    def broadcast_commitment_tcp(self, commitments: list) -> Dict[int, bool]:
+        """
+        Broadcast this node's Feldman commitments to all known online peers via TCP.
+
+        Args:
+            commitments: List of compressed SEC1 hex strings (C_0 … C_{k-1})
+
+        Returns:
+            Dict mapping peer_id -> True (sent) / False (failed or offline)
+        """
+        results: Dict[int, bool] = {}
+        payload = {
+            "dealer_id": self.config.node_id,
+            "commitments": commitments,
+        }
+        with self.lock:
+            peer_ids = list(self.peers.keys())
+
+        for peer_id in peer_ids:
+            ok = self.send_message(peer_id, "DKG_COMMITMENT", payload)
+            results[peer_id] = ok
+            if not ok:
+                print(f"Node {self.config.node_id}: Failed to broadcast commitment "
+                      f"to node {peer_id}")
+        return results
+
+    def send_dkg_share_tcp(self, receiver_id: int, share_value: int) -> bool:
+        """
+        Send a single DKG share to a specific peer via TCP.
+
+        The share value travels over the loopback TCP connection and is stored
+        directly into the receiver's name-mangled private DKG state.  It is
+        never held by the controller.
+
+        Args:
+            receiver_id: Peer node ID
+            share_value: The secret share f_i(receiver_id) mod n
+
+        Returns:
+            True if sent and acknowledged, False otherwise.
+        """
+        payload = {
+            "sender_id": self.config.node_id,
+            "share_value": share_value,
+        }
+        return self.send_message(receiver_id, "DKG_SHARE", payload)
+
+    def dkg_distribute_shares_tcp(self, receiver_node_ids: list) -> Dict[int, bool]:
+        """
+        Evaluate this node's polynomial and distribute shares to all participating
+        nodes via TCP, including delivering the self-share locally (not over TCP).
+
+        This replaces the direct-call path in dkg_distribute_shares() with real
+        TCP send_message calls so that shares travel over the actual network stack.
+
+        Args:
+            receiver_node_ids: List of all participating node IDs (including self)
+
+        Returns:
+            Dict mapping receiver_id -> True/False (self gets True always if online)
+        """
+        with self.lock:
+            if self.__dkg_polynomial is None:
+                raise RuntimeError(f"Node {self.config.node_id}: DKG polynomial not generated")
+            poly = self.__dkg_polynomial
+            self_id = self.config.node_id
+
+        results: Dict[int, bool] = {}
+
+        for receiver_id in receiver_node_ids:
+            share_val = poly.evaluate(receiver_id)
+            if receiver_id == self_id:
+                # Self-share: store locally (no TCP round-trip to self)
+                self.dkg_receive_share(sender_id=self_id, share_value=share_val)
+                results[receiver_id] = True
+            else:
+                ok = self.send_dkg_share_tcp(receiver_id, share_val)
+                results[receiver_id] = ok
+                if not ok:
+                    print(f"Node {self_id}: Failed to send DKG share to node {receiver_id}")
+
+        return results
 
     def __repr__(self) -> str:
         return f"Node(id={self.config.node_id}, status={self.status.value}, port={self.config.port})"

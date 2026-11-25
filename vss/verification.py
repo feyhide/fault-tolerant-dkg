@@ -53,7 +53,6 @@ class VerificationResult:
     is_valid: bool
     dealer_id: int
     share_x: int
-    share_value: int
     reason: str = ""
 
 
@@ -92,10 +91,9 @@ class VSSVerifier:
         self.verification_results: Dict[int, List[VerificationResult]] = {}  # node_id -> results
 
     def verify_share(self, verifier_id: int, dealer_id: int, share_x: int,
-                     share_value: int, commitment_set, polynomial_coefficients: List[int],
-                     prime: int) -> VerificationResult:
+                     share_value: int, commitment_set, prime: int = None) -> VerificationResult:
         """
-        Verify a share against commitments and polynomial.
+        Verify a share using only the dealer's public Feldman commitments.
 
         Args:
             verifier_id: ID of the node verifying the share
@@ -103,26 +101,34 @@ class VSSVerifier:
             share_x: The x coordinate of the share
             share_value: The share value
             commitment_set: The commitment set from the dealer
-            polynomial_coefficients: The actual polynomial coefficients (for verification)
-            prime: The field prime
+            prime: Optional scalar modulus. If provided, it must be the secp256k1
+                   subgroup order; the polynomial coefficients are never required.
 
         Returns:
             VerificationResult with validity status
         """
-        # Verify against polynomial (actual verification)
-        # In production, this would verify against commitments only
-        result = 0
-        for coeff in reversed(polynomial_coefficients):
-            result = (result * share_x + coeff) % prime
+        from dkg.curve import SECP256K1_N
+        from vss.commitments import CommitmentSet, FeldmanVSS
 
-        is_valid = (result == share_value)
+        is_valid = False
+        reason = "Share does not match Feldman EC commitments"
+        if prime is not None and prime != SECP256K1_N:
+            reason = "Scalar field does not match secp256k1 group order"
+        elif isinstance(commitment_set, CommitmentSet):
+            try:
+                is_valid = FeldmanVSS().verify_share(share_x, share_value, commitment_set)
+            except (TypeError, ValueError):
+                is_valid = False
+        else:
+            reason = "Missing or invalid Feldman commitment set"
+        if is_valid:
+            reason = "Share verified against Feldman EC commitments"
 
         verification_result = VerificationResult(
             is_valid=is_valid,
             dealer_id=dealer_id,
             share_x=share_x,
-            share_value=share_value,
-            reason="Share matches polynomial evaluation" if is_valid else "Share does not match polynomial evaluation"
+            reason=reason
         )
 
         # Store result
@@ -160,24 +166,24 @@ class VSSVerifier:
 
         return complaint
 
-    def validate_complaint(self, complaint: Complaint, polynomial_coefficients: List[int], prime: int) -> bool:
+    def validate_complaint(self, complaint: Complaint) -> bool:
         """
-        Validate a complaint by checking if the share is actually invalid.
+        Validate a complaint by checking the complained share against public
+        Feldman commitments.
 
         Args:
             complaint: The complaint to validate
-            polynomial_coefficients: The actual polynomial coefficients
-            prime: The field prime
-
         Returns:
             True if complaint is valid (share is actually invalid)
         """
-        # Verify the share
-        result = 0
-        for coeff in reversed(polynomial_coefficients):
-            result = (result * complaint.share_x + coeff) % prime
-
-        is_invalid = (result != complaint.share_value)
+        result = self.verify_share(
+            verifier_id=complaint.complainant_id,
+            dealer_id=complaint.dealer_id,
+            share_x=complaint.share_x,
+            share_value=complaint.share_value,
+            commitment_set=complaint.commitment_set,
+        )
+        is_invalid = not result.is_valid
 
         if is_invalid:
             complaint.status = ComplaintStatus.VALIDATED
@@ -299,10 +305,9 @@ def test_verification():
         share_x=share_x,
         share_value=valid_share,
         commitment_set=valid_commitments,
-        polynomial_coefficients=valid_polynomial.coefficients,
-        prime=prime
+        prime=prime,
     )
-    print(f"   Share at x={share_x}: {valid_share}")
+    print(f"   Share at x={share_x}: [REDACTED]")
     print(f"   Verification: {'VALID' if result.is_valid else 'INVALID'}")
     print(f"   Reason: {result.reason}")
 
@@ -315,10 +320,9 @@ def test_verification():
         share_x=share_x,
         share_value=invalid_share,
         commitment_set=valid_commitments,
-        polynomial_coefficients=valid_polynomial.coefficients,
-        prime=prime
+        prime=prime,
     )
-    print(f"   Share at x={share_x}: {invalid_share}")
+    print(f"   Share at x={share_x}: [REDACTED]")
     print(f"   Verification: {'VALID' if result.is_valid else 'INVALID'}")
     print(f"   Reason: {result.reason}")
 
@@ -331,11 +335,7 @@ def test_verification():
             share_value=invalid_share,
             commitment_set=valid_commitments
         )
-        is_valid_complaint = verifier.validate_complaint(
-            complaint=complaint,
-            polynomial_coefficients=valid_polynomial.coefficients,
-            prime=prime
-        )
+        is_valid_complaint = verifier.validate_complaint(complaint=complaint)
         print(f"   Complaint validated: {is_valid_complaint}")
 
     # Eject malicious dealer

@@ -14,7 +14,7 @@
 |-------|-------|------|--------|
 | 1 | Mathematical Foundation & DKG | [phase1_completion_20261125T154657.md](phase1_completion_20261125T154657.md) | ✅ Reverified |
 | 2 | TCP Networking — framing + DKG over TCP | [phase2_completion_20261125T152427.md](phase2_completion_20261125T152427.md) | ✅ Done |
-| 3 | VSS — real EC Feldman verify_share | In progress (`vss/commitments.py` has an intentional working-tree edit) | 🚧 Started |
+| 3 | VSS — real EC Feldman verification | [phase3_completion_20261125T155639.md](phase3_completion_20261125T155639.md) | ✅ Done |
 | 4 | Threshold Schnorr / FROST signing | — | ⏳ Pending |
 | 5 | Partial signature verification & aggregation | — | ⏳ Pending |
 | 6 | Byzantine fault detection | — | ⏳ Pending |

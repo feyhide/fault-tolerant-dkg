@@ -1,613 +1,181 @@
-# Fault-Tolerant Distributed Key Generation & Threshold Signatures
+# Fault-Tolerant DKG and Threshold Signatures
 
-## 1. Project Overview
+A coursework prototype for generating a shared secp256k1 signing key across multiple nodes, then signing messages with the FROST threshold Schnorr protocol. It combines Shamir polynomial shares, Feldman verifiable secret sharing (VSS), TCP node communication, FROST signing, fault demonstrations, benchmarks, and an optional React dashboard.
 
-**Project Title:**
+The default demo uses **5 nodes with a signing threshold of 3**. A signing threshold of 3 means any eligible group of 3 or more nodes can sign; fewer than 3 cannot. During DKG, each node contributes a polynomial and keeps its resulting private share locally. The complete private key is never reconstructed for the signing path.
 
-Design and Implementation of a Fault-Tolerant Distributed Key Generation System Using Verifiable Secret Sharing and Threshold Schnorr Signatures.
+> This is a research and teaching prototype, not a production key custody service. Read [Security model and limits](#security-model-and-limits) before interpreting the demo as a deployment design.
 
-**Track:** D — Fault-Tolerant Distributed Key Generation & Threshold Signatures
-
-### Objective
-
-Build a distributed cryptographic system in which multiple independent nodes collaboratively generate and manage a cryptographic private key without any individual node ever possessing the complete private key.
-
-The system will implement Distributed Key Generation (DKG), Verifiable Secret Sharing (VSS), and Threshold Schnorr Signatures.
-
-The main objective is to eliminate centralized private key storage and demonstrate that a group of distributed participants can collaboratively generate valid digital signatures while tolerating node failures and detecting malicious participants.
-
-**Important:** This is primarily a cryptographic backend and distributed systems project, NOT a website development project. A command-line interface (CLI) will be used initially. A graphical dashboard is optional and should only be considered after the complete cryptographic implementation works.
-
-The cryptographic implementation and CLI remain the core deliverables. An optional React dashboard is now available for visualizing and controlling the local demonstration; it does not replace the CLI or the separate-process mutual-TLS deployment.
-
----
-
-## 2. System Configuration
-
-Start with the following configuration:
-
-| Parameter | Value |
-|---|---|
-| Total nodes (n) | 5 |
-| Signing threshold (k) | 3 |
-| Minimum signing participants | 3 |
-| Maximum tolerated offline nodes | 2 |
-| Signature algorithm | Threshold Schnorr |
-| Key generation | Distributed Key Generation |
-| Share verification | Verifiable Secret Sharing |
-| Secret sharing foundation | Shamir's Secret Sharing |
-| Communication | TCP networking |
-| Programming language | Python |
-| Deployment | Docker and Docker Compose |
-
-The system should support configurable node counts and thresholds where practical, but the initial implementation must demonstrate a working 3-of-5 configuration.
-
-Use k to represent the minimum signing threshold to avoid confusion with t, which is commonly used for the number of tolerated Byzantine participants.
-
----
-
-## 3. Core Cryptographic Components
-
-### A. Shamir's Secret Sharing
-
-Implement the mathematical foundation of secret sharing.
-
-Requirements:
-
-- Generate random polynomials over an appropriate finite field.
-- Distribute polynomial evaluations as individual shares.
-- Implement Lagrange interpolation.
-- Verify that any 3 valid shares can reconstruct a test secret in an isolated mathematical test.
-- Verify that fewer than 3 shares cannot uniquely reconstruct the secret.
-
-Important: Secret reconstruction is only for testing the mathematical implementation. The actual distributed signing process must NEVER reconstruct the complete private key.
-
-### B. Distributed Key Generation (DKG)
-
-Implement a distributed protocol allowing nodes to collaboratively generate a common public key and individual private key shares.
-
-Requirements:
-
-1. Each participating node generates its own random polynomial.
-2. Each node calculates its polynomial evaluations.
-3. Nodes distribute encrypted or otherwise confidential shares to their intended recipients.
-4. Nodes publish the required cryptographic commitments.
-5. Receiving nodes verify the shares.
-6. Valid contributions are aggregated.
-7. Each node calculates its final private key share.
-8. All nodes derive the same collective public key.
-
-The complete private key must never be generated or stored centrally.
-
-DKG must work across independent node processes communicating over the network.
-
-### C. Verifiable Secret Sharing (VSS)
-
-Implement Feldman's Verifiable Secret Sharing as the initial verification mechanism, or another appropriately justified VSS protocol if required by the selected DKG construction.
-
-Requirements:
-
-- Generate polynomial commitments.
-- Distribute individual shares.
-- Verify received shares against public commitments.
-- Detect invalid or inconsistent shares.
-- Reject invalid contributions.
-- Identify the responsible dealer using verifiable protocol evidence.
-- Maintain an active-node and ejected-node registry.
-
-The system must distinguish malicious behavior from ordinary network failures.
-
-A disconnected or unresponsive node should not automatically be classified as Byzantine.
-
-Document the security assumptions and limitations of the selected VSS protocol. Feldman VSS provides verifiability but is not hiding.
-
-### D. Threshold Schnorr Signatures
-
-Implement a threshold Schnorr signing protocol compatible with the distributed key shares generated by DKG.
-
-Investigate the FROST protocol (RFC 9591) as the preferred signing construction.
-
-Requirements:
-
-1. A user submits a message for signing.
-2. The controller selects at least 3 eligible nodes.
-3. Participating nodes generate fresh signing nonces.
-4. Nodes exchange the required nonce commitments.
-5. Each node calculates its partial signature.
-6. Partial signatures are verified where required by the protocol.
-7. Valid partial signatures are aggregated.
-8. The system generates one final Schnorr signature.
-9. The final signature is verified using the collective public key.
-
-Security requirements:
-
-- Never reuse signing nonces.
-- Never expose private key shares.
-- Never transmit private key shares in plaintext over an untrusted network.
-- Reject invalid partial signatures.
-- Reject signatures generated using insufficient participants.
-- Ensure the final signature verifies against the common public key.
-
-Do not invent a custom Schnorr protocol. Follow the selected protocol specification and document all deviations.
-
-Ensure that the DKG output has the exact key-share and public-key structure required by the signing implementation.
-
----
-
-## 4. Distributed Node Architecture
-
-The system must consist of five independent node processes.
-
-Each node should:
-
-- Have a unique node ID.
-- Maintain its own private key share.
-- Communicate with other nodes.
-- Participate in DKG.
-- Verify received shares.
-- Participate in threshold signing.
-- Generate partial signatures.
-- Report its current status.
-- Support simulated disconnection and malicious behavior.
-
-Nodes should operate independently rather than being five objects sharing one global memory space.
-
-Use TCP communication initially.
-
-Implement suitable message formats, validation, timeouts, and error handling.
-
-The controller should coordinate protocol phases without ever possessing the complete private key.
-
----
-
-## 5. Byzantine Fault Detection
-
-Implement mechanisms for simulating and detecting malicious nodes.
-
-Support the following attack scenarios:
-
-### Attack 1: Invalid Share Distribution
-
-A malicious node deliberately sends an incorrect share during DKG.
-
-Expected behavior:
-
-- Receiving nodes verify the share.
-- Verification fails.
-- The invalid contribution is rejected.
-- The responsible dealer is identified using protocol evidence.
-- The node is excluded from further participation as appropriate.
-
-### Attack 2: Invalid Partial Signature
-
-A malicious node sends a corrupted partial signature.
-
-Expected behavior:
-
-- The partial signature is rejected.
-- It is not included in final signature aggregation.
-- The node is flagged based on cryptographic verification evidence.
-- Other eligible nodes can continue if the threshold remains satisfied.
-
-### Attack 3: Node Disconnection
-
-Simulate one or more nodes becoming unavailable.
-
-Expected behavior:
-
-- The controller detects missing responses.
-- Timeouts are handled correctly.
-- Offline nodes are marked unavailable.
-- The remaining eligible nodes can sign if at least 3 are available.
-
-Do not confuse node unavailability with malicious behavior.
-
----
-
-## 6. Fault Tolerance Requirements
-
-The initial configuration is 3-of-5.
-
-The automated system must demonstrate:
-
-| Available Nodes | Expected Result |
-|---|---|
-| 5 | Signing succeeds |
-| 4 | Signing succeeds |
-| 3 | Signing succeeds |
-| 2 | Signing fails |
-| 1 | Signing fails |
-
-Additional tests:
-
-- One offline node: system remains operational.
-- Two offline nodes: system remains operational if the remaining three are eligible.
-- Three offline nodes: signing fails.
-- One invalid dealer during DKG: invalid contribution is detected.
-- One invalid partial signature: partial signature is rejected.
-- Modified signed message: verification fails.
-- Modified final signature: verification fails.
-
-Do not claim tolerance against arbitrary Byzantine behavior beyond what the selected protocol and threshold assumptions actually guarantee.
-
-Document the maximum Byzantine fault tolerance supported by the implemented protocol.
-
----
-
-## 7. Command-Line Interface
-
-Initially, build a clean and interactive CLI.
-
-Example:
+## What is in the repository?
 
 ```text
-=================================================
-       THRESHOLD CRYPTOGRAPHY SYSTEM
-=================================================
-
-1. Initialize Distributed Network
-2. Display Node Status
-3. Execute Distributed Key Generation
-4. Verify Distributed Shares
-5. Request Threshold Signature
-6. Verify Digital Signature
-7. Simulate Byzantine Attack
-8. Simulate Node Failure
-9. Run Automated Tests
-10. Run Performance Benchmarks
-0. Exit
-
-Select Option:
+attacks/       Fault and invalid-share demonstrations
+benchmarks/    Benchmark runner, JSON results, and generated graphs
+dashboard/
+  server/      Local Python API package (configuration, state, routes, app)
+  client/      React + Vite UI; src/api and src/components hold UI modules
+dkg/           Shamir polynomials and distributed key generation
+nodes/         Node lifecycle, TCP transport, process workers, TLS support
+signatures/    FROST Schnorr signing, partial checks, aggregation, verification
+vss/           Feldman commitments and share verification
+tests/         Automated protocol, networking, fault, and acceptance tests
+paper/         IEEE-format report sources and compiled PDF
+context/       Project progress log and archived earlier README
+main.py        Interactive CLI entry point
 ```
 
-The CLI should provide clear output showing:
+### System at a glance
 
-- Node status.
-- DKG progress.
-- Share distribution.
-- VSS verification results.
-- Collective public key.
-- Signing participants.
-- Partial signature generation.
-- Signature aggregation.
-- Final signature verification.
-- Byzantine detection.
-- Node failures.
-- Performance measurements.
-
-Do not expose private key shares in terminal output.
-
----
-
-## 8. Suggested Project Structure
-
-Create a modular codebase with the following structure:
-
-```text
-Threshold-Cryptography/
-│
-├── nodes/
-│   ├── node.py
-│   ├── node_manager.py
-│   └── network.py
-│
-├── dkg/
-│   ├── polynomial.py
-│   ├── key_generation.py
-│   ├── share_distribution.py
-│   └── aggregation.py
-│
-├── vss/
-│   ├── commitments.py
-│   ├── verification.py
-│   └── complaints.py
-│
-├── signatures/
-│   ├── nonce_generation.py
-│   ├── threshold_signing.py
-│   ├── partial_verification.py
-│   ├── aggregation.py
-│   └── verification.py
-│
-├── attacks/
-│   ├── malicious_share.py
-│   ├── invalid_signature.py
-│   └── node_failure.py
-│
-├── tests/
-│   ├── test_shamir.py
-│   ├── test_dkg.py
-│   ├── test_vss.py
-│   ├── test_signing.py
-│   ├── test_byzantine.py
-│   └── test_fault_tolerance.py
-│
-├── benchmarks/
-│   ├── benchmark_dkg.py
-│   ├── benchmark_signing.py
-│   └── generate_graphs.py
-│
-├── config/
-│   └── settings.py
-│
-├── main.py
-├── requirements.txt
-├── Dockerfile
-├── docker-compose.yml
-└── README.md
+```mermaid
+flowchart LR
+    User[Operator] --> CLI[Interactive CLI<br/>main.py]
+    User --> UI[React dashboard<br/>browser]
+    UI --> API[Loopback Python API]
+    CLI --> Manager[NodeManager]
+    API --> Manager
+    Manager --> N1[Node 1<br/>polynomial + share + nonces]
+    Manager --> N2[Node 2<br/>polynomial + share + nonces]
+    Manager --> N3[Node 3<br/>polynomial + share + nonces]
+    Manager --> NN[Nodes 4..n]
+    N1 <-->|TCP commitments / shares| N2
+    N2 <-->|TCP commitments / shares| N3
+    N3 <-->|TCP commitments / shares| NN
+    DKG[DKG + Feldman VSS] -. protocol logic .-> Manager
+    FROST[FROST signing + verification] -. protocol logic .-> Manager
+    Tests[Pytest suite] -. checks .-> DKG
+    Tests -. checks .-> FROST
 ```
 
-You may modify this structure if the selected cryptographic library or protocol requires a different architecture. Keep modules logically separated.
+The CLI and dashboard are two front ends to local demonstrations. The dashboard backend uses local TCP node listeners for normal DKG and invokes signing through the existing node objects. For an optional isolated-process mutual-TLS demonstration, see [Separate-process TLS demo](#optional-separate-process-mutual-tls-demo).
 
----
+## Cryptographic workflow
 
-## 9. Technology Stack
+### Distributed key generation and VSS
 
-Use the following technologies:
+Every dealer creates a random polynomial, publishes Feldman coefficient commitments, and sends each participant its corresponding private evaluation. Receivers check the evaluation against the public commitments. Valid dealer contributions are aggregated; each node finalizes its own key share, while participants derive the same group public key.
 
-| Technology | Purpose |
-|---|---|
-| Python | Main programming language |
-| Python cryptographic libraries | Cryptographic operations |
-| TCP sockets | Inter-node communication |
-| Docker | Containerization |
-| Docker Compose | Multi-node orchestration |
-| pytest | Automated testing |
-| Matplotlib | Benchmark graphs |
-| JSON | Structured network messages |
-
-Use established cryptographic libraries for secure random generation, hashing, elliptic-curve operations, and other cryptographic primitives.
-
-Do not create custom cryptographic primitives.
-
-Do not use toy cryptographic parameters for the final security evaluation. Clearly separate simplified mathematical demonstrations from the actual cryptographic implementation.
-
----
-
-## 10. Docker Requirements
-
-The entire system must be reproducible through Docker.
-
-The final implementation should support:
-
-```bash
-docker compose up --build
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Coordinator
+    participant A as Node A / dealer
+    participant B as Node B
+    participant D as Node D
+    A->>A: Generate polynomial f_A
+    A->>C: Publish coefficient commitments
+    A->>B: Send private evaluation f_A(x_B) over TCP
+    A->>D: Send private evaluation f_A(x_D) over TCP
+    B->>B: Verify evaluation against commitments
+    D->>D: Verify evaluation against commitments
+    B-->>C: Valid / invalid result
+    D-->>C: Valid / invalid result
+    C->>C: Qualify valid dealer contributions
+    C->>A: Finalize local key share (own contribution)
+    C->>B: Finalize local key share
+    C->>D: Finalize local key share
+    Note over A,D: Each node retains its private share; no complete private key is assembled.
 ```
 
-Requirements:
-
-- Five independently running node containers.
-- A controller service.
-- Configurable node IDs and ports.
-- Inter-container communication.
-- Persistent configuration where necessary.
-- Proper startup and shutdown handling.
-- Ability to simulate node disconnections.
-- Reproducible test execution.
-
-The project should not require manually starting five separate terminals.
-
-Provide a documented command for shutting down the environment and cleaning up containers.
-
----
-
-## 11. Automated Testing
-
-Create comprehensive automated tests.
-
-### Test Category 1: Mathematical Correctness
-
-- Polynomial generation.
-- Share generation.
-- Lagrange interpolation.
-- Secret reconstruction in isolated tests.
-- Share verification.
-
-### Test Category 2: DKG
-
-- Successful DKG.
-- All nodes derive the same collective public key.
-- Each node receives the correct private share.
-- Invalid contributions are rejected.
-
-### Test Category 3: Threshold Signing
-
-- Successful signing with exactly 3 nodes.
-- Successful signing with 4 nodes.
-- Successful signing with 5 nodes.
-- Failure with 2 nodes.
-- Failure with 1 node.
-- Successful independent verification.
-- Failure when the message is modified.
-- Failure when the signature is corrupted.
-
-### Test Category 4: Byzantine Behavior
-
-- Invalid share distribution.
-- Invalid partial signatures.
-- Dealer exclusion.
-- Malicious participant exclusion.
-- Continued operation when sufficient honest nodes remain.
-
-### Test Category 5: Fault Tolerance
-
-- One node offline.
-- Two nodes offline.
-- Three nodes offline.
-- Network timeouts.
-- Invalid network messages.
-- Recovery and restart behavior where supported.
-
-All tests should be executable through documented commands.
-
----
-
-## 12. Performance Benchmarking
-
-Measure and analyze the performance of the distributed cryptographic system.
-
-Generate the following graphs:
-
-1. Number of nodes vs. DKG execution time.
-2. Number of nodes vs. threshold signing time.
-3. Number of participants vs. network communication overhead.
-4. Number of Byzantine nodes vs. signing success rate.
-5. Number of available nodes vs. signing success rate.
-
-Record:
-
-- DKG execution time.
-- Signing execution time.
-- Signature verification time.
-- Communication messages.
-- Communication bytes.
-- Failed protocol attempts.
-- Byzantine detection time.
-
-Run experiments under controlled conditions.
-
-Report the hardware, network configuration, number of trials, and measurement methodology.
-
-Do not fabricate benchmark results.
-
----
-
-## 13. Research Paper Requirements
-
-Prepare a 4–6 page IEEE-format research paper.
-
-Suggested title:
-
-"Design and Implementation of a Fault-Tolerant Distributed Key Generation System Using Verifiable Secret Sharing and Threshold Schnorr Signatures"
-
-Required sections:
-
-1. Abstract
-2. Introduction
-3. Related Work and Cryptographic Background
-4. Proposed System Architecture
-5. Mathematical Foundation and Protocol Design
-6. Implementation Details
-7. Security Evaluation
-8. Performance Evaluation
-9. Conclusion and Future Work
-10. References
-
-The paper must include:
-
-- Shamir's Secret Sharing equations.
-- Lagrange interpolation.
-- DKG protocol explanation.
-- VSS verification equations.
-- Threshold Schnorr signing equations.
-- System architecture diagram.
-- DKG workflow diagram.
-- Node communication diagram.
-- Benchmark graphs.
-- Security limitations.
-- Network complexity analysis.
-
-Provide mathematically correct explanations and cite the original protocol specifications and research papers.
-
----
-
-## 14. Development Instructions for the AI Coding Assistant
-
-You are responsible for helping implement this project incrementally.
-
-Follow these rules:
-
-1. Do not attempt to generate the entire project in one response.
-2. First analyze the project requirements and propose a technically sound architecture.
-3. Identify the exact cryptographic protocols and libraries before implementation.
-4. Verify that the selected DKG and threshold signing protocols are compatible.
-5. Prefer established and documented cryptographic protocol specifications.
-6. Explain the purpose of each module before implementing it.
-7. Generate complete, runnable code for each development phase.
-8. Keep modules separate and maintainable.
-9. Do not leave placeholder implementations for critical cryptographic functionality.
-10. Never simulate successful cryptographic verification using hardcoded results.
-11. Never reconstruct the complete private key during actual signing.
-12. Ensure that each development phase passes its tests before proceeding.
-13. Provide exact commands to install dependencies and run the implementation.
-14. Explain any security assumptions and protocol limitations.
-15. Maintain an updated README as implementation progresses.
-
-### Required Development Order
-
-**Phase 1:** Shamir's Secret Sharing and mathematical validation.
-
-**Phase 2:** Independent node architecture and TCP communication.
-
-**Phase 3:** Distributed Key Generation.
-
-**Phase 4:** Verifiable Secret Sharing and malicious dealer detection.
-
-**Phase 5:** Threshold Schnorr signing and aggregation.
-
-**Phase 6:** Byzantine behavior and fault tolerance testing.
-
-**Phase 7:** Docker and Docker Compose integration.
-
-**Phase 8:** Performance benchmarking and graph generation.
-
-**Phase 9:** IEEE research paper and final documentation.
-
-Do not skip foundational phases or implement the dashboard before the backend is complete.
-
----
-
-## 15. Final Acceptance Criteria
-
-The project is considered complete when:
-
-- Five independent nodes can communicate.
-- DKG generates a common public key without centralized private key generation.
-- Every node holds only its own private key share.
-- VSS detects invalid shares.
-- Three or more eligible nodes can collaboratively generate a valid Schnorr signature.
-- Fewer than three nodes cannot sign.
-- Invalid partial signatures are rejected.
-- Byzantine behavior is detected and handled according to the protocol.
-- The system tolerates the supported number of node failures.
-- Final signatures can be independently verified.
-- The entire system runs through Docker Compose.
-- Automated tests cover the required scenarios.
-- Performance graphs are generated from actual experiments.
-- Complete technical documentation and the IEEE-format research paper are prepared.
-
-**Final Goal:**
-
-Deliver a fully functional, reproducible, multi-node threshold cryptography prototype that demonstrates distributed key generation, verifiable secret sharing, collaborative digital signatures, Byzantine fault detection, and fault tolerance.
-
-The priority is cryptographic correctness, protocol security, reproducibility, and measurable results — not graphical design.
-
----
-
-## 16. Implementation Status and Quick Start Guide
-
-### Implementation Summary
-Implementation status (see `context/INDEX.md` for the authoritative handoff log):
-- **Phase 1: Shamir's Secret Sharing:** Complete (`dkg/polynomial.py`)
-- **Phase 2: Independent Node Architecture:** Complete (`nodes/node.py`, `nodes/node_manager.py`)
-- **Phase 3: Distributed Key Generation:** Complete (`dkg/key_generation.py`)
-- **Phase 4: Verifiable Secret Sharing:** Complete (`vss/commitments.py`, `vss/verification.py`)
-- **Phase 5: Threshold Schnorr Signing:** Complete (`signatures/threshold_signing.py`, `signatures/final_verification.py`)
-- **Phase 6: Byzantine Fault Detection:** DKG immediately ejects a dealer when a present share fails Feldman verification; missing shares mark a dealer unavailable for the round without falsely asserting malice. FROST partials are verified before aggregation. Network-wide authenticated evidence consensus is not implemented.
-- **Phase 7: Docker Integration:** Skipped per project instructions
-- **Phase 8: Performance Benchmarking & Research Accuracy:** Complete. Benchmarks use current DKG/FROST APIs; timing and communication scope are recorded in `benchmarks/benchmark_results.json`.
-- **Phase 9: IEEE Research Paper & Documentation:** The report includes correctness arguments, stated communication bounds, benchmark graphs, and a compiled 4-page IEEEtran PDF (`paper/research_paper.md`, `paper/research_paper.tex`, `paper/research_paper.pdf`).
-- **Phase 10: Separate-Process Deployment:** Implemented optional worker processes with mutual-TLS DKG and FROST RPC (`nodes/secure_cluster.py`). See the deployment section below for its limits.
-- **Phase 11: Acceptance-Criteria Audit:** Added regression coverage distinguishing invalid-share ejection from missing-share availability handling; expanded the report and compiled the IEEE PDF.
-
-### Quick Start Commands
-
-#### 0. Launch the Optional React Dashboard
-Start the local API and the React development server in separate terminals:
+### Threshold signing (FROST Schnorr)
+
+A coordinator chooses enough online participants that hold shares. Each participant creates fresh, one-use hiding and binding nonces locally, publishes only the corresponding commitments, then returns a partial signature. The system checks partials, aggregates a final signature, and verifies it against the group public key.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant C as Coordinator
+    participant P1 as Signer 1
+    participant P2 as Signer 2
+    participant P3 as Signer 3
+    U->>C: Request signature for message m
+    C->>C: Select at least k eligible nodes
+    C->>P1: Start signing session (m)
+    C->>P2: Start signing session (m)
+    C->>P3: Start signing session (m)
+    P1-->>C: Public hiding + binding commitments
+    P2-->>C: Public hiding + binding commitments
+    P3-->>C: Public hiding + binding commitments
+    C->>C: Build signing package and binding factors
+    C->>P1: Signing package
+    C->>P2: Signing package
+    C->>P3: Signing package
+    P1-->>C: Partial signature z1
+    P2-->>C: Partial signature z2
+    P3-->>C: Partial signature z3
+    C->>C: Verify partials and aggregate
+    C->>C: Verify final Schnorr signature
+    C-->>U: Signature + verification result
+    Note over P1,P3: Private shares and nonce scalars remain node-local; nonce pairs are consumed once.
+```
+
+## Prerequisites
+
+- Python 3.10 or newer.
+- `pytest` to run the test suite and use the CLI's test menu item.
+- Node.js and npm to run or build the dashboard.
+- `matplotlib` is optional; benchmarks still run without it, but graph generation is skipped.
+- OpenSSL is needed only for the optional TLS certificate helper and related integration tests.
+
+Install Python tooling from the repository root:
+
+```powershell
+python -m pip install pytest matplotlib
+```
+
+`matplotlib` may be omitted if you do not need benchmark plots. The project has no checked-in Python requirements manifest; the protocol implementation primarily uses the Python standard library.
+
+## Run the CLI
+
+From the repository root:
+
+```powershell
+python main.py
+```
+
+The default is a **3-of-5** configuration on local TCP ports beginning at 8000. Follow the numbered menu:
+
+1. **Initialize Distributed Network** — start the five local node listeners and peer connections.
+2. **Display Node Status** — inspect connectivity and whether each node holds a share.
+3. **Execute Distributed Key Generation** — run the polynomial, commitment, share, verification, qualification, and local-share-finalization phases. Record the group public key.
+4. **Verify Distributed Shares** — inspect the VSS verification/ejection status from the completed DKG.
+5. **Request Threshold Signature** — enter a message (press Enter to use the sample). The CLI runs FROST signing with eligible nodes.
+6. **Verify Digital Signature** — verify the most recent signature; optionally confirm that changing the message makes verification fail.
+7. **Simulate Byzantine Attack** — choose invalid-share or corrupted-partial-signature demonstration.
+8. **Simulate Node Failure** — disconnect a node by ID or enter `R` to reconnect all nodes. For 3-of-5, signing can proceed with at least three eligible nodes.
+9. **Run Automated Tests** — invoke pytest from the CLI.
+10. **Run Performance Benchmarks** — run scaling and availability measurements.
+0. **Exit** — stop the node listeners cleanly.
+
+A typical first run is **1 → 3 → 4 → 5 → 6 → 0**. Option 3 initializes the network automatically if needed, but doing option 1 explicitly makes the setup visible. Complete DKG again after changing node configuration or starting a fresh CLI session; shares are in memory and do not persist across process exit.
+
+Run the test suite directly from a terminal (recommended when collecting a clear test result):
+
+```powershell
+python -m pytest tests/ -q
+```
+
+Run benchmarks independently:
+
+```powershell
+python benchmarks/run_benchmarks.py
+```
+
+Results are written to `benchmarks/benchmark_results.json`; plots are generated when matplotlib is installed. Benchmark results are research measurements for this implementation and machine, not universal performance guarantees.
+
+## Run and verify the React dashboard
+
+Run the API and frontend in **two terminals**, both opened at the repository root initially.
+
+**Terminal 1 — Python API:**
 
 ```powershell
 python -m dashboard.server
 ```
+
+The API listens only on `127.0.0.1:8765`.
+
+**Terminal 2 — React development server:**
 
 ```powershell
 cd dashboard/client
@@ -615,44 +183,47 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The dashboard setup, controls, and demo limitations are described in [dashboard/README.md](dashboard/README.md).
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). The Vite development server forwards `/api` requests to the local API.
 
-#### 1. Launch the Interactive CLI
-```bash
-python main.py
+### Dashboard check list
+
+1. Confirm the API responds. From a third PowerShell terminal at the repository root:
+
+   ```powershell
+   Invoke-RestMethod http://127.0.0.1:8765/api/state | ConvertTo-Json -Depth 5
+   ```
+
+   A healthy API returns JSON containing `clusterRunning`, `config`, `nodes`, `dkg`, `job`, and `events`. Initially `clusterRunning` is `false`.
+
+2. Confirm the browser page loads and the **Backend not connected** banner is absent. If the banner remains, check that both terminals are still running and refresh the page.
+3. Use the left-side controls to start a 5-node cluster with threshold 3. The network panel should show five online nodes.
+4. Run **DKG ceremony**. Wait for the job state to finish; the view should show a generated public key, qualified dealers, and a completed protocol flow.
+5. In **Protocol controls**, choose **Sign message**, submit a non-empty message, and wait for completion. The Latest signature panel should display participants and a 65-byte signature marked **Verified**.
+6. Select **Verify again**. The activity feed should show successful verification.
+7. Optional fault-handling demo: select **Invalid share**, choose two different online nodes, and run it. The receiver rejects the corrupted share and the dealer is marked ejected; DKG should still complete if enough valid contributors remain. A fresh DKG clears the previous signature.
+8. Take nodes offline and observe the threshold readiness meter. Signing should be unavailable below threshold and become available when enough online nodes with shares are restored.
+9. Stop the cluster from the sidebar, then stop both terminal processes with Ctrl+C.
+
+Build the production frontend to check its modules compile:
+
+```powershell
+cd dashboard/client
+npm run build
 ```
-Provides access to all 10 protocol features: network setup, DKG execution, VSS share verification, threshold signing, signature verification, Byzantine attack simulation, node failure simulation, automated tests, and benchmarks.
 
-#### 2. Run Automated Test Suite (49 tests passing at the latest verification)
-```bash
-python -m pytest tests/ -v
-```
+Generated `node_modules/` and `dist/` files are ignored by Git. The component/source layout is in `dashboard/client/src/`; server modules and the dashboard-specific setup notes are in `dashboard/server/` and `dashboard/README.md`.
 
-#### 3. Run Experimental Performance Benchmarks
-```bash
-python benchmarks/run_benchmarks.py
-```
-Executes node scaling ($n \in \{3, 5, 7, 9\}$), signing scaling ($p \in \{3, 4, 5, 6, 7\}$), Byzantine attack simulations ($B \in \{0, 1, 2, 3\}$), and node availability evaluations ($A \in \{1, 2, 3, 4, 5\}$). Results are exported to `benchmarks/benchmark_results.json` and plotted as 300 DPI figures in `benchmarks/*.png`.
+## Optional separate-process mutual-TLS demo
 
-#### 4. Research Paper
-The complete 4–6 page IEEE-format research paper is available in:
-- Markdown edition with equations and charts: `paper/research_paper.md`
-- Submission-ready IEEEtran LaTeX source: `paper/research_paper.tex`
-- Compiled 4-page IEEE PDF: `paper/research_paper.pdf`
+The default CLI and dashboard operate the in-process NodeManager simulation, whose node listeners communicate over local TCP. For a stronger deployment demonstration, the repository also supports separate node worker processes communicating over mutual TLS.
 
-## Separate-Process Mutual-TLS Demonstration
-
-The hardened demonstration starts each node as a separate Python process. Node-to-node DKG commitment/share traffic and controller-to-node RPC use mutual TLS (TLS 1.2 or newer). Each node retains its DKG share and FROST nonce scalars; the controller receives only commitments, public key shares, partial signatures, and the final signature.
-
-Provision PEM certificates from a CA trusted by every participant. The certificate common names must be `controller` and `node-<id>` (for example, `node-1`). Certificates need both TLS client and server usage because nodes initiate peer connections and accept them. Keep each node's private key available only to that node process. For a local-only test, the repository includes a helper that requires OpenSSL and creates a short-lived development CA and participant certificates:
+Generate local development certificates (requires OpenSSL):
 
 ```powershell
 python -m nodes.dev_pki --output-dir .\certs\local-dev
 ```
 
-These generated private keys are unencrypted test keys and must not be used for production. Production certificates should come from your managed CA. The in-process `NodeManager` remains for tests and simulation and does not enable TLS unless configured; the separate-process worker requires TLS credentials.
-
-Run a one-shot local DKG and FROST signing demonstration with:
+Then run a one-shot DKG and signing session:
 
 ```powershell
 python -m nodes.secure_cluster `
@@ -663,4 +234,23 @@ python -m nodes.secure_cluster `
   --message "Authorize transaction 1042"
 ```
 
-The node certificate directory must contain `node-1.crt`, `node-1.key`, through `node-5.crt`, `node-5.key`. The demo stops the processes at exit, so their in-memory shares are lost; it is intended for integration testing, not persistent key custody. It does not provide managed certificate rotation or revocation, encrypted-at-rest shares, or a Byzantine consensus layer.
+The certificate directory contains `node-1.crt`/`node-1.key` through `node-5.crt`/`node-5.key`. The demo stops the workers at exit, so key shares are lost. Generated development keys are unencrypted and for local testing only.
+
+## Security model and limits
+
+- Feldman VSS verifies shares against public commitments; it is **not hiding**. The prototype's security claims follow that construction and its assumptions.
+- The DKG/FROST design keeps private shares and FROST nonce scalars within node objects/processes. The local dashboard and ordinary CLI are for demonstrations; do not expose the dashboard API beyond loopback.
+- Invalid-share detection and ejection are coordinator decisions based on local share verification. The project does not implement authenticated evidence consensus or agreement between independent controllers.
+- A missing or offline participant is treated as unavailable, not automatically as malicious. Byzantine tolerance depends on enough qualified, online participants remaining for the configured threshold.
+- The mutual-TLS path protects transport between the configured processes, but does not implement managed certificate rotation/revocation, encrypted-at-rest shares, persistent custody, or controller consensus.
+- This repository is not a production custody system and has not been independently audited.
+
+## Research report and project context
+
+The IEEE-format report is available as:
+
+- [`paper/research_paper.pdf`](paper/research_paper.pdf) — compiled paper.
+- [`paper/research_paper.md`](paper/research_paper.md) — Markdown source.
+- [`paper/research_paper.tex`](paper/research_paper.tex) — IEEEtran LaTeX source.
+
+For implementation history, milestones, and the archived earlier README, see [`context/INDEX.md`](context/INDEX.md) and [`context/README.md`](context/README.md).

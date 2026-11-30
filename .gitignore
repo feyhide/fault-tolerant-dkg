@@ -1,8 +1,12 @@
 # Context folder
-context/
+context/*
+!context/
+!context/phase6_completion_20261130T115607.md
+!context/phase8_completion_20261130T121325.md
 
 # Python
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *$py.class
 *.so

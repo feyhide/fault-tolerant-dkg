@@ -83,7 +83,13 @@ def run_all_benchmarks(output_file: str = "benchmarks/benchmark_results.json") -
             "timestamp": datetime.now().isoformat(),
             "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
             "python_version": platform.python_version(),
-            "total_benchmark_time_seconds": round(total_suite_time, 2)
+            "total_benchmark_time_seconds": round(total_suite_time, 2),
+            "measurement_scope": {
+                "timings": "in-process Python execution; excludes TCP startup and remote-host latency",
+                "communication": "logical payload estimates; not packet captures or measured wire bytes",
+                "signing": "production node-local FROST API with DKG-generated shares",
+                "fault_injection": "invalid partial scalars rejected by the production verifier; fresh round uses honest nodes"
+            }
         },
         "dkg": {
             "node_scaling": [m.to_dict() for m in dkg_metrics]

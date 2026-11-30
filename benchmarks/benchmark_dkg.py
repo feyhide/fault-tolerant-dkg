@@ -39,6 +39,7 @@ class DKGPerformanceMetrics:
     total_bytes: int
     trials: int
     success: bool
+    communication_measurement: str = "estimated logical payload; DKG benchmark uses direct in-process calls"
 
     def to_dict(self) -> Dict:
         """Convert metrics to dictionary."""
@@ -131,7 +132,9 @@ class DKGBenchmark:
         Returns:
             DKGPerformanceMetrics
         """
-        print(f"\nBenchmarking DKG: {threshold}-of-{total_nodes} ({trials} trials)...")
+        if total_nodes < 2 or not 2 <= threshold <= total_nodes or trials < 1:
+            raise ValueError("Require total_nodes >= threshold >= 2 and positive trials")
+        print(f"\nBenchmarking in-process DKG: {threshold}-of-{total_nodes} ({trials} trials)...")
 
         trial_totals = []
         trial_polys = []
@@ -168,10 +171,10 @@ class DKGBenchmark:
         # Each node sends 1 share to all (n-1) peers: n * (n - 1)
         # Each node broadcasts commitments to all (n-1) peers: n * (n - 1)
         total_messages = 2 * total_nodes * (total_nodes - 1)
-        # Average payload size estimation (bytes): share ~160 bytes, commitment ~120 + 64*threshold
-        avg_share_size = 160
-        avg_commit_size = 120 + (64 * threshold)
-        total_bytes = (total_nodes * (total_nodes - 1) * avg_share_size) + (total_nodes * (total_nodes - 1) * avg_commit_size)
+        # Compact cryptographic payload estimate: one 32-byte scalar share and
+        # `threshold` compressed 33-byte EC commitment points per directed pair.
+        # Identifiers, JSON, framing, acknowledgments, and TCP headers are omitted.
+        total_bytes = total_nodes * (total_nodes - 1) * (32 + 33 * threshold)
 
         all_success = all(trial_successes)
 
@@ -217,7 +220,7 @@ class DKGBenchmark:
 
         results = []
         for n in node_counts:
-            k = max(1, int(n * threshold_ratio))
+            k = max(2, int(n * threshold_ratio))
             metrics = self.benchmark_configuration(n, k, trials=trials)
             results.append(metrics)
 

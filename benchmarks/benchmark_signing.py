@@ -1,271 +1,120 @@
-"""
-Threshold Signing Performance Benchmarking
+"""Benchmark the production node-local FROST signing path.
 
-This module benchmarks the threshold Schnorr signing protocol performance
-across different participant counts and configurations with multiple trials,
-detailed timing breakdown, and communication overhead analysis.
+Timing covers in-process coordination and curve arithmetic. Message and byte
+counts are protocol-level payload estimates; signing is not transported over
+TCP in this implementation.
 """
 
-import time
-import sys
 import os
 import statistics
+import sys
+import time
+import contextlib
+import io
+from dataclasses import asdict, dataclass
 from typing import Dict, List
-from dataclasses import dataclass, asdict
 
-# Add parent directory to path for imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'signatures'))
 
-from threshold_signing import ThresholdSchnorr, PartialSignature, Signature
-from final_verification import SignatureVerifier
+from dkg.key_generation import DistributedKeyGeneration
+from nodes.node_manager import NodeManager
+from signatures.final_verification import SignatureVerifier
+from signatures.threshold_signing import ThresholdSchnorr
 
 
 @dataclass
 class SigningPerformanceMetrics:
-    """Performance metrics for threshold signing execution."""
     participant_count: int
     execution_time_ms: float
     execution_time_std_ms: float
-    nonce_generation_time_ms: float
-    commitment_exchange_time_ms: float
-    binding_factor_time_ms: float
-    aggregate_nonce_time_ms: float
-    challenge_time_ms: float
-    partial_signature_time_ms: float
-    aggregation_time_ms: float
     verification_time_ms: float
     total_messages: int
     total_bytes: int
     trials: int
     success: bool
+    communication_measurement: str = "logical protocol estimate; no signing TCP traffic"
 
     def to_dict(self) -> Dict:
-        """Convert metrics to dictionary."""
         return asdict(self)
 
 
 class SigningBenchmark:
-    """
-    Benchmarks threshold signing protocol performance.
-    """
+    """Measure valid FROST rounds using DKG-created node shares."""
 
     def __init__(self):
-        """Initialize the signing benchmark."""
         self.results: List[SigningPerformanceMetrics] = []
 
-    def _execute_single_trial(self, participant_count: int, total_nodes: int = 10) -> Dict:
-        """Execute a single signing trial and return timings."""
-        signer = ThresholdSchnorr(threshold=3, total_nodes=total_nodes)
-        verifier = SignatureVerifier(signer.prime)
+    def benchmark_configuration(
+        self, participant_count: int, total_nodes: int = 7, trials: int = 10
+    ) -> SigningPerformanceMetrics:
+        if trials < 1:
+            raise ValueError("trials must be positive")
+        if not 3 <= participant_count <= total_nodes:
+            raise ValueError("participant_count must be between 3 and total_nodes")
+        # Each benchmark configuration uses an actual matching DKG threshold;
+        # Node enforces that the signing package threshold match its setup.
+        manager = NodeManager(total_nodes=total_nodes, threshold=participant_count)
+        manager.create_nodes()
+        dkg = DistributedKeyGeneration(manager, threshold=participant_count, total_nodes=total_nodes)
+        with contextlib.redirect_stdout(io.StringIO()):
+            dkg_results = dkg.execute_dkg()
+        if len(dkg_results) != total_nodes:
+            raise RuntimeError("DKG did not initialize every benchmark signer")
 
-        # Generate mock private key shares
-        participant_shares = {i: (i * 0x1234567890ABCDEF) % signer.prime for i in range(1, total_nodes + 1)}
-        public_key = "PK_12345_115792089237316195423570985008687907853269984665640564039457584007908834671663"
-        message = "Fault-Tolerant Distributed Key Generation Benchmark Message"
-
-        start_time = time.perf_counter()
-
-        # Step 1: Select participants
-        available_participants = list(participant_shares.keys())[:participant_count]
-        selected_participants = signer.select_participants(available_participants)
-
-        # Step 2: Nonce generation
-        t_start = time.perf_counter()
-        nonces = signer.generate_nonces(selected_participants)
-        nonce_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 3: Commitment exchange
-        t_start = time.perf_counter()
-        commitments = signer.exchange_commitments(nonces)
-        exchange_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 4: Binding factor
-        t_start = time.perf_counter()
-        binding_factor = signer.compute_binding_factor(commitments, message)
-        binding_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 5: Aggregate nonce
-        t_start = time.perf_counter()
-        aggregate_nonce = signer.compute_aggregate_nonce(commitments)
-        agg_nonce_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 6: Challenge
-        t_start = time.perf_counter()
-        challenge = signer.compute_challenge(aggregate_nonce, message, public_key)
-        challenge_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 7: Partial signatures
-        t_start = time.perf_counter()
-        partial_signatures = {}
-        for pid in selected_participants:
-            nonce = nonces[pid]
-            private_share = participant_shares[pid]
-            lagrange_coeff = signer.compute_lagrange_coefficient(pid, selected_participants)
-
-            sig_share = signer.compute_partial_signature(
-                participant_id=pid,
-                private_key_share=private_share,
-                nonce_value=nonce.nonce_value,
-                lagrange_coefficient=lagrange_coeff,
-                binding_factor=binding_factor,
-                challenge=challenge
-            )
-            partial_signatures[pid] = PartialSignature(
-                participant_id=pid,
-                signature_share=sig_share,
-                nonce_commitment=nonce.commitment
-            )
-        partial_time = (time.perf_counter() - t_start) * 1000
-
-        # Step 8: Aggregation
-        t_start = time.perf_counter()
-        final_s = signer.aggregate_signatures({pid: ps.signature_share for pid, ps in partial_signatures.items()})
-        agg_time = (time.perf_counter() - t_start) * 1000
-
-        # Total signing time (excluding independent verification)
-        signing_time = (time.perf_counter() - start_time) * 1000
-
-        # Step 9: Independent Verification
-        t_start = time.perf_counter()
-        signature = Signature(r=aggregate_nonce, s=final_s)
-        is_valid = verifier.verify(signature, message, public_key)
-        verify_time = (time.perf_counter() - t_start) * 1000
-
-        success = is_valid and (len(partial_signatures) >= 3)
-
-        return {
-            "total_time": signing_time,
-            "nonce_time": nonce_time,
-            "exchange_time": exchange_time,
-            "binding_time": binding_time,
-            "agg_nonce_time": agg_nonce_time,
-            "challenge_time": challenge_time,
-            "partial_time": partial_time,
-            "agg_time": agg_time,
-            "verify_time": verify_time,
-            "success": success
-        }
-
-    def benchmark_configuration(self, participant_count: int, total_nodes: int = 10, trials: int = 10) -> SigningPerformanceMetrics:
-        """
-        Benchmark signing for a specific participant count over multiple trials.
-
-        Args:
-            participant_count: Number of participants in signing
-            total_nodes: Total number of nodes in system
-            trials: Number of trials to run
-
-        Returns:
-            SigningPerformanceMetrics
-        """
-        print(f"\nBenchmarking Signing: {participant_count} participants ({trials} trials)...")
-
-        trial_totals = []
-        trial_nonces = []
-        trial_exchanges = []
-        trial_bindings = []
-        trial_agg_nonces = []
-        trial_challenges = []
-        trial_partials = []
-        trial_aggs = []
-        trial_verifies = []
-        trial_successes = []
-
+        signer = ThresholdSchnorr(threshold=participant_count, total_nodes=total_nodes)
+        nodes = manager.get_all_nodes()
+        public_key = dkg.collective_public_key
+        message = b"Fault-tolerant DKG production FROST benchmark"
+        totals, verifies = [], []
         for _ in range(trials):
-            res = self._execute_single_trial(participant_count, total_nodes)
-            trial_totals.append(res["total_time"])
-            trial_nonces.append(res["nonce_time"])
-            trial_exchanges.append(res["exchange_time"])
-            trial_bindings.append(res["binding_time"])
-            trial_agg_nonces.append(res["agg_nonce_time"])
-            trial_challenges.append(res["challenge_time"])
-            trial_partials.append(res["partial_time"])
-            trial_aggs.append(res["agg_time"])
-            trial_verifies.append(res["verify_time"])
-            trial_successes.append(res["success"])
+            start = time.perf_counter()
+            with contextlib.redirect_stdout(io.StringIO()):
+                signature, _partials = signer.execute_signing(message, nodes, public_key)
+            totals.append((time.perf_counter() - start) * 1000)
+            verify_start = time.perf_counter()
+            valid = SignatureVerifier().verify(signature, message, public_key)
+            verifies.append((time.perf_counter() - verify_start) * 1000)
+            if not valid:
+                raise RuntimeError("production FROST signature failed independent verification")
 
-        mean_total = statistics.mean(trial_totals)
-        std_total = statistics.stdev(trial_totals) if len(trial_totals) > 1 else 0.0
-
-        # Communication overhead calculation:
-        # Round 1: Commitments sent to coordinator (p) + broadcast to all (p) = 2p messages
-        # Round 2: Partial signatures sent to aggregator (p) + final signature broadcast (1) = p + 1 messages
-        # Total messages = 3p + 1
-        total_messages = (3 * participant_count) + 1
-        avg_commit_size = 128
-        avg_partial_size = 160
-        final_sig_size = 192
-        total_bytes = (2 * participant_count * avg_commit_size) + (participant_count * avg_partial_size) + final_sig_size
-
-        all_success = all(trial_successes)
-
-        metrics = SigningPerformanceMetrics(
+        # Logical coordinator topology: p commitment submissions, p deliveries
+        # of the complete package, p partial submissions, and one final result.
+        # Encoded payload estimate omits JSON/TCP framing and transport headers.
+        messages = 3 * participant_count + 1
+        payload_bytes = 66 * participant_count + 66 * participant_count**2 + 32 * participant_count + 65
+        metric = SigningPerformanceMetrics(
             participant_count=participant_count,
-            execution_time_ms=round(mean_total, 3),
-            execution_time_std_ms=round(std_total, 3),
-            nonce_generation_time_ms=round(statistics.mean(trial_nonces), 3),
-            commitment_exchange_time_ms=round(statistics.mean(trial_exchanges), 3),
-            binding_factor_time_ms=round(statistics.mean(trial_bindings), 3),
-            aggregate_nonce_time_ms=round(statistics.mean(trial_agg_nonces), 3),
-            challenge_time_ms=round(statistics.mean(trial_challenges), 3),
-            partial_signature_time_ms=round(statistics.mean(trial_partials), 3),
-            aggregation_time_ms=round(statistics.mean(trial_aggs), 3),
-            verification_time_ms=round(statistics.mean(trial_verifies), 3),
-            total_messages=total_messages,
-            total_bytes=total_bytes,
+            execution_time_ms=round(statistics.mean(totals), 3),
+            execution_time_std_ms=round(statistics.stdev(totals), 3) if len(totals) > 1 else 0.0,
+            verification_time_ms=round(statistics.mean(verifies), 3),
+            total_messages=messages,
+            total_bytes=payload_bytes,
             trials=trials,
-            success=all_success
+            success=True,
         )
+        self.results.append(metric)
+        print(f"FROST {participant_count}-of-{total_nodes}: {metric.execution_time_ms:.3f} ms, {trials} valid trials")
+        return metric
 
-        self.results.append(metrics)
-        print(f"  Mean Time: {mean_total:.3f} ms (+/- {std_total:.3f} ms) | Verify Time: {metrics.verification_time_ms:.3f} ms | Success: {all_success}")
-        return metrics
-
-    def benchmark_participant_scaling(self, participant_counts: List[int] = None, trials: int = 10) -> List[SigningPerformanceMetrics]:
-        """
-        Benchmark signing across different participant counts.
-
-        Args:
-            participant_counts: List of participant counts to test
-            trials: Number of trials per configuration
-
-        Returns:
-            List of SigningPerformanceMetrics
-        """
+    def benchmark_participant_scaling(self, participant_counts=None, trials: int = 10):
         if participant_counts is None:
             participant_counts = [3, 4, 5, 6, 7]
-
-        print("=" * 70)
-        print("Threshold Signing Participant Scaling Benchmark")
-        print("=" * 70)
-
-        results = []
-        for count in participant_counts:
-            metrics = self.benchmark_configuration(count, total_nodes=max(participant_counts) + 1, trials=trials)
-            results.append(metrics)
-
-        return results
+        counts = list(participant_counts)
+        if not counts:
+            return []
+        total_nodes = max(counts)
+        return [self.benchmark_configuration(p, total_nodes, trials) for p in counts]
 
     def print_summary(self):
-        """Print summary of all benchmark results."""
-        print("\n" + "=" * 80)
-        print("Signing Benchmark Summary")
-        print("=" * 80)
-        print(f"{'Participants':<14} {'Signing (ms)':<14} {'Verify (ms)':<13} {'Messages':<10} {'Bytes':<10} {'Success':<8}")
-        print("-" * 80)
-
+        print("Participants | FROST round ms | Verify ms | Estimated messages | Payload bytes | Trials")
         for r in self.results:
-            print(f"{r.participant_count:<14} {r.execution_time_ms:<14.3f} {r.verification_time_ms:<13.3f} {r.total_messages:<10} {r.total_bytes:<10} {str(r.success):<8}")
-
-        print("=" * 80)
+            print(f"{r.participant_count:12} | {r.execution_time_ms:14.3f} | {r.verification_time_ms:9.3f} | {r.total_messages:18} | {r.total_bytes:12} | {r.trials}")
 
 
 def benchmark_signing():
-    """Run signing benchmarks."""
-    benchmark = SigningBenchmark()
-    benchmark.benchmark_participant_scaling([3, 4, 5, 6, 7], trials=10)
-    benchmark.print_summary()
+    bench = SigningBenchmark()
+    bench.benchmark_participant_scaling([3, 4, 5, 6, 7], trials=10)
+    bench.print_summary()
 
 
 if __name__ == "__main__":

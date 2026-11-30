@@ -48,5 +48,18 @@ class TestFaultTolerance:
             simulator.reconnect_all()
             assert simulator.get_online_count() == 5
             assert simulator.can_sign() is True
+
+            # Availability failures recover, but a malicious classification
+            # must not be cleared by reconnect_all or reconnect_node.
+            simulator.disconnect_node(1)
+            simulator.mark_malicious(2)
+            simulator.reconnect_all()
+            simulator.reconnect_node(2)
+            assert manager.get_node(1).get_status().value == "online"
+            assert manager.get_node(2).get_status().value == "malicious"
+            assert simulator.get_online_count() == 4
+
+            with pytest.raises(ValueError, match="Unknown node ID"):
+                simulator.mark_malicious(99)
         finally:
             manager.stop_all_nodes()

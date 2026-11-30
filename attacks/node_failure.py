@@ -29,7 +29,14 @@ class NodeFailureSimulator:
             node_manager: NodeManager instance
         """
         self.node_manager = node_manager
+        # Only availability failures are recoverable through reconnect(). A
+        # malicious classification is sticky for this simulation run.
         self.failed_nodes: Set[int] = set()
+        self.malicious_nodes: Set[int] = set()
+
+    def _require_node(self, node_id: int):
+        if node_id not in self.node_manager.nodes:
+            raise ValueError(f"Unknown node ID: {node_id}")
 
     def disconnect_node(self, node_id: int):
         """
@@ -38,6 +45,9 @@ class NodeFailureSimulator:
         Args:
             node_id: ID of the node to disconnect
         """
+        self._require_node(node_id)
+        if node_id in self.malicious_nodes:
+            return
         self.node_manager.set_node_status(node_id, NodeStatus.DISCONNECTED)
         self.failed_nodes.add(node_id)
         print(f"Node {node_id} disconnected (network failure)")
@@ -49,6 +59,9 @@ class NodeFailureSimulator:
         Args:
             node_id: ID of the node to mark offline
         """
+        self._require_node(node_id)
+        if node_id in self.malicious_nodes:
+            return
         self.node_manager.set_node_status(node_id, NodeStatus.OFFLINE)
         self.failed_nodes.add(node_id)
         print(f"Node {node_id} marked offline (planned)")
@@ -60,8 +73,10 @@ class NodeFailureSimulator:
         Args:
             node_id: ID of the malicious node
         """
+        self._require_node(node_id)
+        self.failed_nodes.discard(node_id)
+        self.malicious_nodes.add(node_id)
         self.node_manager.set_node_status(node_id, NodeStatus.MALICIOUS)
-        self.failed_nodes.add(node_id)
         print(f"Node {node_id} marked as malicious")
 
     def reconnect_node(self, node_id: int):
@@ -71,6 +86,9 @@ class NodeFailureSimulator:
         Args:
             node_id: ID of the node to reconnect
         """
+        self._require_node(node_id)
+        if node_id in self.malicious_nodes:
+            return
         self.node_manager.set_node_status(node_id, NodeStatus.ONLINE)
         if node_id in self.failed_nodes:
             self.failed_nodes.remove(node_id)

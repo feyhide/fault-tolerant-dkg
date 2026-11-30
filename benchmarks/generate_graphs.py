@@ -91,9 +91,9 @@ class GraphGenerator:
             ax.annotate(f"{y:.2f} ms", (x, y), textcoords="offset points",
                         xytext=(0, 10), ha='center', fontsize=9, fontweight='semibold')
 
-        ax.set_xlabel("Total Network Nodes (n)", fontweight='bold')
-        ax.set_ylabel("DKG Execution Time (ms)", fontweight='bold')
-        ax.set_title("Number of Nodes vs. DKG Execution Time", pad=12)
+        ax.set_xlabel("Total DKG Participants (n)", fontweight='bold')
+        ax.set_ylabel("In-Process DKG Time (ms)", fontweight='bold')
+        ax.set_title("DKG Participants vs. In-Process Execution Time", pad=12)
         ax.set_xticks(node_counts)
         ax.grid(True, linestyle='--', alpha=0.6, color=GRID_COLOR)
         ax.legend(loc="upper left", frameon=True)
@@ -116,7 +116,7 @@ class GraphGenerator:
         fig, ax = plt.subplots(figsize=(7, 4.5))
 
         ax.plot(participant_counts, signing_times, marker='s', linewidth=2,
-                markersize=7, color=SECONDARY_GREEN, label="Signing Execution Time")
+                markersize=7, color=SECONDARY_GREEN, label="FROST Signing (in-process)")
 
         if verification_times:
             ax.plot(participant_counts, verification_times, marker='^', linewidth=2,
@@ -128,7 +128,7 @@ class GraphGenerator:
 
         ax.set_xlabel("Number of Signing Participants", fontweight='bold')
         ax.set_ylabel("Execution Time (ms)", fontweight='bold')
-        ax.set_title("Participants vs. Threshold Signing & Verification Time", pad=12)
+        ax.set_title("FROST Signing Participants vs. In-Process Time", pad=12)
         ax.set_xticks(participant_counts)
         ax.grid(True, linestyle='--', alpha=0.6, color=GRID_COLOR)
         ax.legend(loc="upper left", frameon=True)
@@ -152,7 +152,7 @@ class GraphGenerator:
 
         color_msg = ACCENT_ORANGE
         ax1.set_xlabel("Number of Participants", fontweight='bold')
-        ax1.set_ylabel("Total Network Messages", color=color_msg, fontweight='bold')
+        ax1.set_ylabel("Estimated Logical Messages", color=color_msg, fontweight='bold')
         line1 = ax1.plot(participant_counts, message_counts, marker='^', linewidth=2,
                          markersize=7, color=color_msg, label="Message Count")
         ax1.tick_params(axis='y', labelcolor=color_msg)
@@ -169,14 +169,14 @@ class GraphGenerator:
         if byte_counts:
             ax2 = ax1.twinx()
             color_bytes = PRIMARY_BLUE
-            ax2.set_ylabel("Total Communication (Bytes)", color=color_bytes, fontweight='bold')
+            ax2.set_ylabel("Estimated Payload Bytes", color=color_bytes, fontweight='bold')
             line2 = ax2.plot(participant_counts, byte_counts, marker='d', linewidth=2,
                              linestyle='--', markersize=7, color=color_bytes, label="Data Volume (Bytes)")
             ax2.tick_params(axis='y', labelcolor=color_bytes)
             lines = line1 + line2
             labels = [l.get_label() for l in lines]
 
-        ax1.set_title("Participants vs. Network Communication Overhead", pad=12)
+        ax1.set_title("Participants vs. Estimated FROST Payload", pad=12)
         ax1.legend(lines, labels, loc="upper left", frameon=True)
 
         plt.tight_layout()
@@ -197,18 +197,18 @@ class GraphGenerator:
 
         percent_rates = [r * 100 if r <= 1.0 else r for r in success_rates]
         ax.plot(byzantine_counts, percent_rates, marker='x', linewidth=2.5,
-                markersize=9, markeredgewidth=2.5, color=ALERT_RED, label="Observed Signing Success Rate")
+                markersize=9, markeredgewidth=2.5, color=ALERT_RED, label="Fresh-Round Signing Success")
 
-        # Threshold limit line (for 3-of-5, can tolerate up to 2 Byzantine participants)
-        ax.axvline(x=2, color='gray', linestyle=':', linewidth=1.8, label="Tolerance Limit (B = n - k = 2)")
+        # For the canonical 3-of-5 case, B=2 leaves exactly k honest nodes.
+        ax.axvline(x=2, color='gray', linestyle=':', linewidth=1.8, label="Threshold Boundary (B = n - k = 2)")
 
         for x, y in zip(byzantine_counts, percent_rates):
             ax.annotate(f"{y:.0f}%", (x, y), textcoords="offset points",
                         xytext=(0, 10), ha='center', fontsize=10, fontweight='bold', color=ALERT_RED)
 
-        ax.set_xlabel("Number of Byzantine Nodes", fontweight='bold')
+        ax.set_xlabel("Number of Injected Invalid Shares", fontweight='bold')
         ax.set_ylabel("Signing Success Rate (%)", fontweight='bold')
-        ax.set_title("Byzantine Nodes vs. Signing Success Rate (3-of-5 Scheme)", pad=12)
+        ax.set_title("Fresh-Round Success After Invalid Share Rejection (3-of-5)", pad=12)
         ax.set_xticks(byzantine_counts)
         ax.set_ylim(-5, 115)
         ax.grid(True, linestyle='--', alpha=0.6, color=GRID_COLOR)

@@ -1,32 +1,29 @@
-"""
-Byzantine Fault Tolerance Performance Benchmarking
+"""Measure FROST share detection and fresh-round availability after faults.
 
-This module benchmarks the threshold cryptographic system under simulated
-Byzantine attacks (e.g., invalid partial signatures). It measures the signing
-success rate, detection latency, and exclusion mechanics as the number of
-Byzantine nodes increases.
+The fault injection changes public partial-signature scalars after honest
+nodes produce them. This measures verifier rejection, not real Byzantine
+consensus or attribution of a network participant.
 """
 
-import time
-import sys
 import os
 import statistics
+import sys
+import time
+import contextlib
+import io
+from dataclasses import asdict, dataclass, replace
 from typing import Dict, List
-from dataclasses import dataclass, asdict
 
-# Add parent directory to path for imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'signatures'))
 
-from threshold_signing import ThresholdSchnorr, PartialSignature, Signature
-from partial_verification import PartialSignatureVerifier
-from attacks.invalid_signature import InvalidSignatureAttacker
-from final_verification import SignatureVerifier
+from dkg.key_generation import DistributedKeyGeneration
+from nodes.node_manager import NodeManager
+from signatures.partial_verification import PartialSignatureVerifier
+from signatures.threshold_signing import ThresholdSchnorr
 
 
 @dataclass
 class ByzantineBenchmarkMetrics:
-    """Metrics for Byzantine attack benchmarks."""
     byzantine_count: int
     honest_count: int
     total_nodes: int
@@ -38,189 +35,104 @@ class ByzantineBenchmarkMetrics:
     failed_signings: int
 
     def to_dict(self) -> Dict:
-        """Convert metrics to dictionary."""
         return asdict(self)
 
 
 class ByzantineBenchmark:
-    """
-    Benchmarks system resilience against varying numbers of Byzantine nodes.
-    """
-
     def __init__(self, total_nodes: int = 5, threshold: int = 3):
-        """
-        Initialize the benchmark.
-
-        Args:
-            total_nodes: Total nodes in the system (default 5)
-            threshold: Signing threshold (default 3)
-        """
+        if not 1 <= threshold <= total_nodes:
+            raise ValueError("Require 1 <= threshold <= total_nodes")
         self.total_nodes = total_nodes
         self.threshold = threshold
         self.results: List[ByzantineBenchmarkMetrics] = []
 
-    def benchmark_byzantine_count(self, byzantine_count: int, trials: int = 20) -> ByzantineBenchmarkMetrics:
-        """
-        Benchmark performance with a specific number of Byzantine nodes.
+    def benchmark_byzantine_count(self, byzantine_count: int, trials: int = 20):
+        if not 0 <= byzantine_count <= self.total_nodes or trials < 1:
+            raise ValueError("Invalid Byzantine count or trial count")
+        manager = NodeManager(self.total_nodes, self.threshold)
+        manager.create_nodes()
+        dkg_results = DistributedKeyGeneration(
+            manager, self.threshold, self.total_nodes
+        ).execute_dkg()
+        if len(dkg_results) != self.total_nodes:
+            raise RuntimeError("DKG did not initialize every Byzantine benchmark node")
 
-        Args:
-            byzantine_count: Number of Byzantine participants (0 to total_nodes)
-            trials: Number of trials to run
-
-        Returns:
-            ByzantineBenchmarkMetrics
-        """
-        print(f"\nBenchmarking Byzantine Tolerance: {byzantine_count} Byzantine nodes out of {self.total_nodes} (k={self.threshold}, {trials} trials)...")
-
-        signer = ThresholdSchnorr(threshold=self.threshold, total_nodes=self.total_nodes)
-        verifier = PartialSignatureVerifier(signer.prime)
-        final_verifier = SignatureVerifier(signer.prime)
-        attacker = InvalidSignatureAttacker(signer.prime)
-
-        participant_shares = {i: (i * 0xABCDEF123456) % signer.prime for i in range(1, self.total_nodes + 1)}
-        public_key = "PK_12345_115792089237316195423570985008687907853269984665640564039457584007908834671663"
-        message = "Byzantine Fault Tolerance Benchmark Verification"
-
-        successful_signings = 0
-        failed_signings = 0
-        detection_times = []
-
-        honest_count = self.total_nodes - byzantine_count
+        all_nodes = manager.nodes
+        honest_ids = list(range(byzantine_count + 1, self.total_nodes + 1))
+        attacker_ids = set(range(1, byzantine_count + 1))
+        signer = ThresholdSchnorr(self.threshold, self.total_nodes)
+        verifier = PartialSignatureVerifier()
+        group_key = dkg_results[1].collective_public_key
+        detection_times, successes = [], 0
 
         for _ in range(trials):
-            # All available nodes participate in initial round
-            all_pids = list(range(1, self.total_nodes + 1))
-            nonces = signer.generate_nonces(all_pids)
-            commitments = signer.exchange_commitments(nonces)
-            binding_factor = signer.compute_binding_factor(commitments, message)
-            aggregate_nonce = signer.compute_aggregate_nonce(commitments)
-            challenge = signer.compute_challenge(aggregate_nonce, message, public_key)
+            # Produce a valid package, then model byzantine participants
+            # corrupting their published scalar shares in that package.
+            with contextlib.redirect_stdout(io.StringIO()):
+                _signature, partials = signer.execute_signing(
+                    b"Byzantine verifier benchmark", all_nodes, group_key
+                )
+            changed = dict(partials)
+            for pid in attacker_ids:
+                changed[pid] = replace(
+                    changed[pid],
+                    signature_share=(changed[pid].signature_share + 1)
+                    % signer.prime,
+                )
+            commitments = {pid: partial.nonce_commitment for pid, partial in changed.items()}
+            public_shares = {pid: all_nodes[pid].public_key_share for pid in changed}
+            start = time.perf_counter()
+            results = verifier.verify_all_partial_signatures(
+                changed, public_shares, commitments, group_key,
+                b"Byzantine verifier benchmark", self.threshold,
+            )
+            detection_times.append((time.perf_counter() - start) * 1000)
+            detected = {pid for pid, result in results.items() if not result.is_valid}
+            if detected != attacker_ids:
+                raise RuntimeError(f"Expected to reject injected shares {attacker_ids}; got {detected}")
 
-            # Generate partial signatures
-            partial_sigs: Dict[int, PartialSignature] = {}
-            # Designate the first `byzantine_count` nodes as Byzantine
-            byzantine_pids = set(all_pids[:byzantine_count])
-
-            for pid in all_pids:
-                if pid in byzantine_pids:
-                    # Byzantine node sends out-of-range / invalid signature
-                    partial_sigs[pid] = attacker.generate_out_of_range_signature(pid)
-                else:
-                    nonce = nonces[pid]
-                    sig_share = signer.compute_partial_signature(
-                        participant_id=pid,
-                        private_key_share=participant_shares[pid],
-                        nonce_value=nonce.nonce_value,
-                        lagrange_coefficient=signer.compute_lagrange_coefficient(pid, all_pids),
-                        binding_factor=binding_factor,
-                        challenge=challenge
+            # Invalid shares are not dropped into the same signing package.
+            # A fresh honest-only round succeeds iff enough honest nodes remain.
+            if len(honest_ids) >= self.threshold:
+                fresh_signer = ThresholdSchnorr(self.threshold, self.total_nodes)
+                fresh_nodes = {pid: all_nodes[pid] for pid in honest_ids}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    fresh_sig, _ = fresh_signer.execute_signing(
+                        b"Byzantine fresh-round benchmark", fresh_nodes, group_key
                     )
-                    partial_sigs[pid] = PartialSignature(
-                        participant_id=pid,
-                        signature_share=sig_share,
-                        nonce_commitment=nonce.commitment
-                    )
+                if fresh_signer.verify_signature(
+                    fresh_sig, b"Byzantine fresh-round benchmark", group_key
+                ):
+                    successes += 1
 
-            # Detection Phase: verify partial signatures
-            t_detect_start = time.perf_counter()
-            valid_pids = []
-            for pid, ps in partial_sigs.items():
-                v_res = verifier.verify_partial_signature(ps, public_key_share=0, nonce_commitment=ps.nonce_commitment, challenge=challenge)
-                if v_res.is_valid:
-                    valid_pids.append(pid)
-            detect_time = (time.perf_counter() - t_detect_start) * 1000
-            detection_times.append(detect_time)
-
-            # Check if threshold number of valid participants remain
-            if len(valid_pids) >= self.threshold:
-                # Sign with valid participants
-                selected_honest = valid_pids[:self.threshold]
-                # Re-compute Lagrange coefficients for chosen subset
-                honest_sigs = {}
-                for pid in selected_honest:
-                    nonce = nonces[pid]
-                    sig_val = signer.compute_partial_signature(
-                        participant_id=pid,
-                        private_key_share=participant_shares[pid],
-                        nonce_value=nonce.nonce_value,
-                        lagrange_coefficient=signer.compute_lagrange_coefficient(pid, selected_honest),
-                        binding_factor=binding_factor,
-                        challenge=challenge
-                    )
-                    honest_sigs[pid] = sig_val
-
-                final_s = signer.aggregate_signatures(honest_sigs)
-                sig = Signature(r=aggregate_nonce, s=final_s)
-                if final_verifier.verify(sig, message, public_key):
-                    successful_signings += 1
-                else:
-                    failed_signings += 1
-            else:
-                failed_signings += 1
-
-        success_rate = successful_signings / trials
-        mean_detect_time = statistics.mean(detection_times)
-
-        metrics = ByzantineBenchmarkMetrics(
+        metric = ByzantineBenchmarkMetrics(
             byzantine_count=byzantine_count,
-            honest_count=honest_count,
+            honest_count=len(honest_ids),
             total_nodes=self.total_nodes,
             threshold=self.threshold,
-            success_rate=round(success_rate, 3),
-            detection_time_ms=round(mean_detect_time, 4),
+            success_rate=round(successes / trials, 3),
+            detection_time_ms=round(statistics.mean(detection_times), 4),
             total_trials=trials,
-            successful_signings=successful_signings,
-            failed_signings=failed_signings
+            successful_signings=successes,
+            failed_signings=trials - successes,
         )
+        self.results.append(metric)
+        return metric
 
-        self.results.append(metrics)
-        print(f"  Success Rate: {success_rate * 100:.1f}% ({successful_signings}/{trials}) | Detection Time: {mean_detect_time:.4f} ms")
-        return metrics
-
-    def benchmark_byzantine_scaling(self, byzantine_counts: List[int] = None, trials: int = 20) -> List[ByzantineBenchmarkMetrics]:
-        """
-        Benchmark across multiple Byzantine counts.
-
-        Args:
-            byzantine_counts: List of Byzantine counts (default [0, 1, 2, 3])
-            trials: Trials per configuration
-
-        Returns:
-            List of ByzantineBenchmarkMetrics
-        """
+    def benchmark_byzantine_scaling(self, byzantine_counts=None, trials: int = 20):
         if byzantine_counts is None:
-            byzantine_counts = [0, 1, 2, 3]
-
-        print("=" * 70)
-        print(f"Byzantine Fault Tolerance Benchmark (n={self.total_nodes}, k={self.threshold})")
-        print("=" * 70)
-
-        results = []
-        for b in byzantine_counts:
-            metrics = self.benchmark_byzantine_count(b, trials=trials)
-            results.append(metrics)
-
-        return results
+            byzantine_counts = range(self.total_nodes + 1)
+        return [self.benchmark_byzantine_count(b, trials) for b in byzantine_counts]
 
     def print_summary(self):
-        """Print summary of Byzantine benchmark results."""
-        print("\n" + "=" * 80)
-        print("Byzantine Fault Tolerance Summary")
-        print("=" * 80)
-        print(f"{'Byzantine':<12} {'Honest':<10} {'Success Rate':<15} {'Detection (ms)':<16} {'Trials':<8}")
-        print("-" * 80)
-
         for r in self.results:
-            print(f"{r.byzantine_count:<12} {r.honest_count:<10} {f'{r.success_rate * 100:.1f}%':<15} {r.detection_time_ms:<16.4f} {r.total_trials:<8}")
-
-        print("=" * 80)
+            print(f"Faulty shares {r.byzantine_count}: fresh-round success {r.success_rate:.1%}; detection {r.detection_time_ms:.4f} ms")
 
 
 def benchmark_byzantine():
-    """Run Byzantine benchmarks."""
-    benchmark = ByzantineBenchmark(total_nodes=5, threshold=3)
-    benchmark.benchmark_byzantine_scaling([0, 1, 2, 3], trials=20)
-    benchmark.print_summary()
+    bench = ByzantineBenchmark()
+    bench.benchmark_byzantine_scaling([0, 1, 2, 3], trials=20)
+    bench.print_summary()
 
 
 if __name__ == "__main__":

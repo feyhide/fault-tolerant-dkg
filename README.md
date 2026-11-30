@@ -585,16 +585,16 @@ The priority is cryptographic correctness, protocol security, reproducibility, a
 ## 16. Implementation Status and Quick Start Guide
 
 ### Implementation Summary
-All development phases have been implemented and verified:
+Implementation status (see `context/INDEX.md` for the authoritative handoff log):
 - **Phase 1: Shamir's Secret Sharing:** Complete (`dkg/polynomial.py`)
 - **Phase 2: Independent Node Architecture:** Complete (`nodes/node.py`, `nodes/node_manager.py`)
 - **Phase 3: Distributed Key Generation:** Complete (`dkg/key_generation.py`)
 - **Phase 4: Verifiable Secret Sharing:** Complete (`vss/commitments.py`, `vss/verification.py`)
 - **Phase 5: Threshold Schnorr Signing:** Complete (`signatures/threshold_signing.py`, `signatures/final_verification.py`)
-- **Phase 6: Byzantine Fault Tolerance:** Complete (`attacks/malicious_share.py`, `attacks/invalid_signature.py`, `attacks/node_failure.py`)
+- **Phase 6: Byzantine Fault Detection:** Implemented for invalid VSS/FROST contributions and simulated node states. The simulator distinguishes recoverable outages from sticky malicious classifications; this is not a production consensus or authenticated-evidence protocol.
 - **Phase 7: Docker Integration:** Skipped per project instructions
-- **Phase 8: Performance Benchmarking:** Complete (`benchmarks/run_benchmarks.py`, 5 empirical graphs in `benchmarks/*.png`)
-- **Phase 9: IEEE Research Paper & Documentation:** Complete (`paper/research_paper.md`, `paper/research_paper.tex`, `main.py`)
+- **Phase 8: Performance Benchmarking & Research Accuracy:** Complete. Benchmarks use current DKG/FROST APIs; timing and communication scope are recorded in `benchmarks/benchmark_results.json`.
+- **Phase 9: IEEE Research Paper & Documentation:** Accuracy review complete for the current implementation and regenerated benchmark results (`paper/research_paper.md`, `paper/research_paper.tex`).
 
 ### Quick Start Commands
 
@@ -604,7 +604,7 @@ python main.py
 ```
 Provides access to all 10 protocol features: network setup, DKG execution, VSS share verification, threshold signing, signature verification, Byzantine attack simulation, node failure simulation, automated tests, and benchmarks.
 
-#### 2. Run Automated Test Suite (13/13 passing)
+#### 2. Run Automated Test Suite (46 tests passing at the latest verification)
 ```bash
 python -m pytest tests/ -v
 ```

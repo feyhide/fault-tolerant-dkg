@@ -1,5 +1,5 @@
 # Project Context Index — Fault-Tolerant DKG & Threshold Signatures
-**Project:** `D:\New folder\fault-tolerant-dkg`  
+**Project:** `C:\Users\DELL\fahad\fault-tolerant-dkg`
 **Configuration:** 3-of-5 threshold (threshold=3, total_nodes=5), secp256k1
 
 > This folder is the authoritative progress log for AI agents picking up this project.  
@@ -17,8 +17,8 @@
 | 3 | VSS — real EC Feldman verification | [phase3_completion_20261125T155639.md](phase3_completion_20261125T155639.md) | ✅ Done |
 | 4 | Threshold Schnorr / FROST signing | [phase4_completion_20261125T161033.md](phase4_completion_20261125T161033.md) | ✅ Done |
 | 5 | Partial signature verification & aggregation | [phase5_completion_20261125T161940.md](phase5_completion_20261125T161940.md) | ✅ Done |
-| 6 | Byzantine fault detection | — | ⏳ Pending |
-| 8 | Benchmarks & research paper accuracy | — | ⏳ Pending |
+| 6 | Byzantine fault detection | [phase6_completion_20261130T115607.md](phase6_completion_20261130T115607.md) | ✅ Done (simulated status handling; see limits) |
+| 8 | Benchmarks & research paper accuracy | [phase8_completion_20261130T121325.md](phase8_completion_20261130T121325.md) | ✅ Done |
 
 ---
 
@@ -27,7 +27,7 @@
 1. Read `README.md` in the project root for the overall architecture.
 2. Read the **latest** completion file in this folder (highest phase number / latest timestamp).
 3. Run `python -m pytest tests/ -v` — all tests from completed phases must still pass before touching anything.
-4. Never modify modules that belong to a future phase (see the "Do NOT modify" list in each completion file).
+4. Keep changes within the active phase and its explicit dependencies.
 5. After finishing a phase, write a new `phase<N>_completion_<ISO8601timestamp>.md` here and update this index.
 
 ---
@@ -38,4 +38,4 @@
 - `DKGResult` contains zero private key material
 - `Node.__dkg_*` attributes are name-mangled (not externally accessible)
 - Master secret `Σ a_{i,0}` is never computed or stored anywhere in production code
-- All tests for completed phases pass after every change (42 currently)
+- All tests for completed phases pass after every change (46 currently)

@@ -22,13 +22,14 @@
 | 10 | Separate-process DKG/FROST over mutual TLS | [phase10_completion_20261130T124122.md](phase10_completion_20261130T124122.md) | ✅ Implemented; integration verified |
 | 11 | Track D acceptance audit and IEEE report completion | [phase11_completion_20261130T130443.md](phase11_completion_20261130T130443.md) | ✅ Complete; 49 tests pass; 4-page PDF compiled |
 | 12 | React DKG control dashboard | [phase12_completion_20261130T133500.md](phase12_completion_20261130T133500.md) | ✅ Complete; build and local protocol flow verified |
+| 13 | Dashboard acceptance run and responsive Fault Lab fix | [phase13_completion_20261130T161326.md](phase13_completion_20261130T161326.md) | ✅ Dashboard flows verified; React build passes |
 
 ---
 
 ## Quick-Start for a New Agent
 
 1. Read `README.md` in the project root for the overall architecture.
-2. Read the **latest** completion file in this folder (highest phase number / latest timestamp).
+2. Read the **latest** completion file in this folder (highest phase number / latest timestamp), currently Phase 13.
 3. Run `python -m pytest tests/ -v` — all tests from completed phases must still pass before touching anything.
 4. Keep changes within the active phase and its explicit dependencies.
 5. After finishing a phase, write a new `phase<N>_completion_<ISO8601timestamp>.md` here and update this index.

@@ -19,6 +19,7 @@
 | 5 | Partial signature verification & aggregation | [phase5_completion_20261125T161940.md](phase5_completion_20261125T161940.md) | ✅ Done |
 | 6 | Byzantine fault detection | [phase6_completion_20261130T115607.md](phase6_completion_20261130T115607.md) | ✅ Done (simulated status handling; see limits) |
 | 8 | Benchmarks & research paper accuracy | [phase8_completion_20261130T121325.md](phase8_completion_20261130T121325.md) | ✅ Done |
+| 10 | Separate-process DKG/FROST over mutual TLS | [phase10_completion_20261130T124122.md](phase10_completion_20261130T124122.md) | ✅ Implemented; integration verified |
 
 ---
 
@@ -38,4 +39,4 @@
 - `DKGResult` contains zero private key material
 - `Node.__dkg_*` attributes are name-mangled (not externally accessible)
 - Master secret `Σ a_{i,0}` is never computed or stored anywhere in production code
-- All tests for completed phases pass after every change (46 currently)
+- All tests for completed phases pass after every change (48 currently)

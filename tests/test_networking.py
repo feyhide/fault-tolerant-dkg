@@ -18,7 +18,7 @@ import threading
 import time
 import pytest
 
-from nodes.node import Node, NodeConfig, NodeStatus, _send_framed, _recv_framed
+from nodes.node import MAX_FRAME_BYTES, Node, NodeConfig, NodeStatus, _send_framed, _recv_framed
 from nodes.node_manager import NodeManager
 from dkg.key_generation import DistributedKeyGeneration
 
@@ -97,6 +97,13 @@ class TestFramingHelpers:
             raw_header += conn.recv(4 - len(raw_header))
         (length,) = struct.unpack(">I", raw_header)
         assert length == len(payload)
+        conn.close(); cli.close()
+
+    def test_oversized_frame_is_rejected_before_payload_read(self):
+        conn, cli = self._loopback()
+        cli.sendall(struct.pack(">I", MAX_FRAME_BYTES + 1))
+        with pytest.raises(ValueError, match="frame exceeds"):
+            _recv_framed(conn)
         conn.close(); cli.close()
 
 

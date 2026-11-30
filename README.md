@@ -595,6 +595,7 @@ Implementation status (see `context/INDEX.md` for the authoritative handoff log)
 - **Phase 7: Docker Integration:** Skipped per project instructions
 - **Phase 8: Performance Benchmarking & Research Accuracy:** Complete. Benchmarks use current DKG/FROST APIs; timing and communication scope are recorded in `benchmarks/benchmark_results.json`.
 - **Phase 9: IEEE Research Paper & Documentation:** Accuracy review complete for the current implementation and regenerated benchmark results (`paper/research_paper.md`, `paper/research_paper.tex`).
+- **Phase 10: Separate-Process Deployment:** Implemented optional worker processes with mutual-TLS DKG and FROST RPC (`nodes/secure_cluster.py`). See the deployment section below for its limits.
 
 ### Quick Start Commands
 
@@ -604,7 +605,7 @@ python main.py
 ```
 Provides access to all 10 protocol features: network setup, DKG execution, VSS share verification, threshold signing, signature verification, Byzantine attack simulation, node failure simulation, automated tests, and benchmarks.
 
-#### 2. Run Automated Test Suite (46 tests passing at the latest verification)
+#### 2. Run Automated Test Suite (48 tests passing at the latest verification)
 ```bash
 python -m pytest tests/ -v
 ```
@@ -619,3 +620,28 @@ Executes node scaling ($n \in \{3, 5, 7, 9\}$), signing scaling ($p \in \{3, 4, 
 The complete 4–6 page IEEE-format research paper is available in:
 - Markdown edition with equations and charts: `paper/research_paper.md`
 - Submission-ready IEEEtran LaTeX source: `paper/research_paper.tex`
+
+## Separate-Process Mutual-TLS Demonstration
+
+The hardened demonstration starts each node as a separate Python process. Node-to-node DKG commitment/share traffic and controller-to-node RPC use mutual TLS (TLS 1.2 or newer). Each node retains its DKG share and FROST nonce scalars; the controller receives only commitments, public key shares, partial signatures, and the final signature.
+
+Provision PEM certificates from a CA trusted by every participant. The certificate common names must be `controller` and `node-<id>` (for example, `node-1`). Certificates need both TLS client and server usage because nodes initiate peer connections and accept them. Keep each node's private key available only to that node process. For a local-only test, the repository includes a helper that requires OpenSSL and creates a short-lived development CA and participant certificates:
+
+```powershell
+python -m nodes.dev_pki --output-dir .\certs\local-dev
+```
+
+These generated private keys are unencrypted test keys and must not be used for production. Production certificates should come from your managed CA. The in-process `NodeManager` remains for tests and simulation and does not enable TLS unless configured; the separate-process worker requires TLS credentials.
+
+Run a one-shot local DKG and FROST signing demonstration with:
+
+```powershell
+python -m nodes.secure_cluster `
+  --ca .\certs\local-dev\ca.crt `
+  --controller-cert .\certs\local-dev\controller.crt `
+  --controller-key .\certs\local-dev\controller.key `
+  --node-cert-dir .\certs\local-dev `
+  --message "Authorize transaction 1042"
+```
+
+The node certificate directory must contain `node-1.crt`, `node-1.key`, through `node-5.crt`, `node-5.key`. The demo stops the processes at exit, so their in-memory shares are lost; it is intended for integration testing, not persistent key custody. It does not provide managed certificate rotation or revocation, encrypted-at-rest shares, or a Byzantine consensus layer.

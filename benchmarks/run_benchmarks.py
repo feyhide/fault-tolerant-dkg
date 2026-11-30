@@ -88,7 +88,8 @@ def run_all_benchmarks(output_file: str = "benchmarks/benchmark_results.json") -
                 "timings": "in-process Python execution; excludes TCP startup and remote-host latency",
                 "communication": "logical payload estimates; not packet captures or measured wire bytes",
                 "signing": "production node-local FROST API with DKG-generated shares",
-                "fault_injection": "invalid partial scalars rejected by the production verifier; fresh round uses honest nodes"
+                "fault_injection": "invalid partial scalars rejected by the production verifier; fresh round uses honest nodes",
+                "networked_mode": "separate-process mutual-TLS DKG/FROST exists and is integration-tested; excluded from timings"
             }
         },
         "dkg": {

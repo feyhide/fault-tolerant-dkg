@@ -22,9 +22,13 @@ import struct
 import threading
 import json
 import time
+import base64
 from typing import Dict, Optional, Callable, Any
 from dataclasses import dataclass, field
 from enum import Enum
+from nodes.secure_transport import TLSIdentity, require_certificate_identity
+
+MAX_FRAME_BYTES = 16 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -33,6 +37,8 @@ from enum import Enum
 
 def _send_framed(sock: socket.socket, payload: bytes) -> None:
     """Send bytes with a 4-byte big-endian length prefix."""
+    if len(payload) > MAX_FRAME_BYTES:
+        raise ValueError(f"Frame exceeds the {MAX_FRAME_BYTES}-byte limit")
     header = struct.pack(">I", len(payload))
     sock.sendall(header + payload)
 
@@ -52,6 +58,9 @@ def _recv_framed(sock: socket.socket) -> bytes:
     if not header:
         raise ConnectionError("Connection closed before length header")
     (length,) = struct.unpack(">I", header)
+
+    if length > MAX_FRAME_BYTES:
+        raise ValueError(f"Incoming frame exceeds the {MAX_FRAME_BYTES}-byte limit")
 
     if length == 0:
         return b""
@@ -86,6 +95,7 @@ class NodeConfig:
     port: int = 0  # 0 means OS will assign a random available port
     total_nodes: int = 5
     threshold: int = 3
+    tls_identity: Optional[TLSIdentity] = None
 
 
 @dataclass
@@ -136,6 +146,12 @@ class Node:
             config: NodeConfig with node settings
         """
         self.config = config
+        self._server_tls_context = (
+            config.tls_identity.server_context() if config.tls_identity else None
+        )
+        self._client_tls_context = (
+            config.tls_identity.client_context() if config.tls_identity else None
+        )
         self.status = NodeStatus.ONLINE
         # DKG private scalar material must remain node-local.  Keep it
         # name-mangled; callers can ask only whether it has been initialized.
@@ -156,6 +172,7 @@ class Node:
         self.server_socket: Optional[socket.socket] = None
         self.is_running = False
         self.message_handlers: Dict[str, Callable] = {}
+        self._client_slots = threading.BoundedSemaphore(64)
 
         # Peer registry
         self.peers: Dict[int, tuple] = {}  # node_id -> (host, port)
@@ -202,13 +219,21 @@ class Node:
                 self.server_socket.settimeout(1.0)
                 try:
                     client_socket, address = self.server_socket.accept()
+                    if not self._client_slots.acquire(blocking=False):
+                        client_socket.close()
+                        continue
                     # Handle client in a separate thread
-                    client_thread = threading.Thread(
-                        target=self._handle_client,
-                        args=(client_socket, address),
-                        daemon=True
-                    )
-                    client_thread.start()
+                    try:
+                        client_thread = threading.Thread(
+                            target=self._handle_client,
+                            args=(client_socket, address),
+                            daemon=True
+                        )
+                        client_thread.start()
+                    except Exception:
+                        self._client_slots.release()
+                        client_socket.close()
+                        raise
                 except socket.timeout:
                     continue
             except Exception as e:
@@ -229,11 +254,35 @@ class Node:
             address: The client address
         """
         try:
+            client_socket.settimeout(10.0)
+            peer_certificate = None
+            if self._server_tls_context is not None:
+                client_socket = self._server_tls_context.wrap_socket(
+                    client_socket, server_side=True
+                )
+                peer_certificate = client_socket.getpeercert()
             data = _recv_framed(client_socket)
             if not data:
                 return
 
             message = Message.from_json(data.decode('utf-8'))
+
+            if isinstance(message.sender_id, bool) or not isinstance(message.sender_id, int):
+                raise ValueError("Message sender ID must be an integer")
+            if message.sender_id != 0 and not 1 <= message.sender_id <= self.config.total_nodes:
+                raise ValueError("Message sender ID is outside the configured node set")
+
+            if peer_certificate is not None:
+                expected_identity = (
+                    "controller" if message.sender_id == 0
+                    else f"node-{message.sender_id}"
+                )
+                require_certificate_identity(peer_certificate, expected_identity)
+                peer_types = {"DKG_COMMITMENT", "DKG_SHARE"}
+                controller_types = {"NODE_RPC"}
+                if ((message.sender_id == 0 and message.message_type not in controller_types)
+                        or (message.sender_id != 0 and message.message_type not in peer_types)):
+                    raise PermissionError("Message type is not allowed for this certificate role")
 
             # Verify message is addressed to this node
             if message.receiver_id != self.config.node_id:
@@ -241,15 +290,22 @@ class Node:
                       f"{message.receiver_id}, ignoring")
                 return
 
-            # Dispatch to registered handler
-            self._handle_message(message)
+            # Dispatch to registered handler and return bounded protocol data.
+            try:
+                response = self._handle_message(message)
+                response_payload = {"original_type": message.message_type, "result": response}
+            except Exception as exc:
+                response_payload = {
+                    "original_type": message.message_type,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
 
             # Send framed acknowledgment
             ack = Message(
                 sender_id=self.config.node_id,
                 receiver_id=message.sender_id,
                 message_type="ACK",
-                payload={"original_type": message.message_type}
+                payload=response_payload
             )
             _send_framed(client_socket, ack.to_json().encode('utf-8'))
 
@@ -260,6 +316,7 @@ class Node:
             print(f"Node {self.config.node_id} error handling client: {e}")
         finally:
             client_socket.close()
+            self._client_slots.release()
 
     def _handle_message(self, message: Message):
         """
@@ -270,9 +327,10 @@ class Node:
         """
         handler = self.message_handlers.get(message.message_type)
         if handler:
-            handler(message)
+            return handler(message)
         else:
             print(f"Node {self.config.node_id}: No handler for message type {message.message_type}")
+            return None
 
     def register_handler(self, message_type: str, handler: Callable):
         """
@@ -283,6 +341,43 @@ class Node:
             handler: The handler function
         """
         self.message_handlers[message_type] = handler
+
+    def _connect_peer(self, receiver_id: int, host: str, port: int, timeout: float):
+        raw_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_socket.settimeout(timeout)
+        raw_socket.connect((host, port))
+        if self._client_tls_context is None:
+            return raw_socket
+        secure_socket = self._client_tls_context.wrap_socket(raw_socket)
+        require_certificate_identity(
+            secure_socket.getpeercert(), f"node-{receiver_id}"
+        )
+        return secure_socket
+
+    def send_request(
+        self, receiver_id: int, message_type: str, payload: Dict[str, Any]
+    ) -> Any:
+        """Send a framed request and return the handler's JSON result."""
+        if self.status != NodeStatus.ONLINE:
+            raise RuntimeError(f"Node {self.config.node_id} is not online")
+        if receiver_id not in self.peers:
+            raise ValueError(f"Unknown peer {receiver_id}")
+        host, port = self.peers[receiver_id]
+        client_socket = self._connect_peer(receiver_id, host, port, 5.0)
+        try:
+            message = Message(self.config.node_id, receiver_id, message_type, payload)
+            _send_framed(client_socket, message.to_json().encode("utf-8"))
+            ack_data = _recv_framed(client_socket)
+            ack = Message.from_json(ack_data.decode("utf-8"))
+            if (ack.message_type != "ACK" or ack.sender_id != receiver_id
+                    or ack.receiver_id != self.config.node_id
+                    or ack.payload.get("original_type") != message_type):
+                raise ConnectionError("Invalid or mismatched request acknowledgement")
+            if "error" in ack.payload:
+                raise RuntimeError(ack.payload["error"])
+            return ack.payload.get("result")
+        finally:
+            client_socket.close()
 
     def send_message(self, receiver_id: int, message_type: str, payload: Dict[str, Any]) -> bool:
         """
@@ -309,34 +404,9 @@ class Node:
             print(f"Node {self.config.node_id}: Unknown peer {receiver_id}")
             return False
 
-        host, port = self.peers[receiver_id]
-
         try:
-            client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            client_socket.settimeout(5.0)
-            client_socket.connect((host, port))
-
-            message = Message(
-                sender_id=self.config.node_id,
-                receiver_id=receiver_id,
-                message_type=message_type,
-                payload=payload
-            )
-
-            # Send with length-prefix framing
-            _send_framed(client_socket, message.to_json().encode('utf-8'))
-
-            # Receive framed ACK
-            ack_data = _recv_framed(client_socket)
-            ack = Message.from_json(ack_data.decode('utf-8'))
-
-            client_socket.close()
-
-            if ack.message_type == "ACK":
-                return True
-            else:
-                print(f"Node {self.config.node_id}: Unexpected response from node {receiver_id}")
-                return False
+            self.send_request(receiver_id, message_type, payload)
+            return True
 
         except Exception as e:
             print(f"Node {self.config.node_id}: Failed to send to node {receiver_id}: {e}")
@@ -673,6 +743,61 @@ class Node:
         self.register_handler("DKG_COMMITMENT", self._handle_dkg_commitment)
         self.register_handler("DKG_SHARE", self._handle_dkg_share)
 
+    def register_controller_rpc(self) -> None:
+        """Enable the explicit allowlisted controller RPC surface."""
+        self.register_handler("NODE_RPC", self._handle_controller_rpc)
+
+    def _handle_controller_rpc(self, message: "Message"):
+        """Dispatch a restricted RPC; private scalars are never serializable."""
+        payload = message.payload
+        if not isinstance(payload, dict) or not isinstance(payload.get("params", {}), dict):
+            raise ValueError("Malformed NODE_RPC payload")
+        method = payload.get("method")
+        params = payload.get("params", {})
+        if method == "add_peer":
+            self.add_peer(**params)
+            return True
+        if method == "set_status":
+            self.set_status(NodeStatus(params["status"]))
+            return True
+        if method == "get_status":
+            return self.get_status().value
+        if method == "has_private_key_share":
+            return self.has_private_key_share()
+        if method == "frost_commit":
+            return self.frost_commit(**params)
+        if method == "frost_sign_share":
+            if "message_b64" not in params:
+                raise ValueError("FROST RPC requires base64 message bytes")
+            params["message"] = base64.b64decode(params.pop("message_b64"), validate=True)
+            params["commitment_list"] = {
+                int(pid): pair for pid, pair in params["commitment_list"].items()
+            }
+            return self.frost_sign_share(**params)
+        if method == "frost_abort":
+            self.frost_abort(**params)
+            return True
+
+        allowed_methods = {
+            "dkg_generate_polynomial",
+            "dkg_generate_commitments",
+            "dkg_distribute_shares_tcp",
+            "dkg_verify_received_shares",
+            "dkg_finalize_keys",
+            "broadcast_commitment_tcp",
+        }
+        if method not in allowed_methods:
+            raise ValueError("NODE_RPC method is not allowlisted")
+        if method == "dkg_verify_received_shares":
+            params["commitments_by_dealer"] = {
+                int(pid): values for pid, values in params["commitments_by_dealer"].items()
+            }
+        if method == "dkg_finalize_keys":
+            params["commitments_by_dealer"] = {
+                int(pid): values for pid, values in params["commitments_by_dealer"].items()
+            }
+        return getattr(self, method)(**params)
+
     def _handle_dkg_commitment(self, message: "Message") -> None:
         """
         Handle an incoming DKG_COMMITMENT message.
@@ -682,6 +807,8 @@ class Node:
         """
         try:
             dealer_id = int(message.payload["dealer_id"])
+            if dealer_id != message.sender_id:
+                raise ValueError("Commitment dealer ID does not match authenticated sender")
             commitments = list(message.payload["commitments"])
             with self.lock:
                 self.commitments_received[dealer_id] = commitments
@@ -701,6 +828,8 @@ class Node:
         """
         try:
             sender_id = int(message.payload["sender_id"])
+            if sender_id != message.sender_id:
+                raise ValueError("Share sender ID does not match authenticated sender")
             share_value = int(message.payload["share_value"])
             self.dkg_receive_share(sender_id=sender_id, share_value=share_value)
         except (KeyError, ValueError, TypeError) as e:

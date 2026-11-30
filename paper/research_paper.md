@@ -46,11 +46,25 @@ z_i=d_i+\rho_i e_i+\lambda_i c x_i \pmod {n_q}.
 
 The verifier checks `z_iG=D_i+rho_i E_i+lambda_i cY_i`; the aggregator verifies every share and the final Schnorr equation `zG=R+cY`. A node consumes its local nonce pair once per signing session. This is in-memory reuse protection; it is not durable across process loss or state rollback.
 
+### Correctness arguments
+
+Feldman verification is complete for an honestly generated share: substituting the polynomial evaluation gives `s_{i,j}G=(\sum_r a_{i,r}j^r)G=\sum_r j^r(a_{i,r}G)=\sum_r j^rC_{i,r}`. Conversely, if a different scalar `s'` passes against the same commitments, `(s'-f_i(j))G=O`; because `G` has prime order `n_q`, this implies `s'=f_i(j) mod n_q`. For a share held by an honest receiver, a failed equation is attributable to the dealer relative to its published commitment set. A missing message provides no such evidence and is classified as an availability failure.
+
+For FROST, summing valid partial equations gives `zG=\sum_i(D_i+\rho_iE_i)+c\sum_i\lambda_iY_i=R+cY`. The public shares `Y_i` are evaluations of the aggregate degree-`k-1` public polynomial. Lagrange interpolation at zero gives `\sum_i\lambda_iY_i=Y`; hence the aggregate satisfies Schnorr verification. The implementation verifies each partial before summing, so an invalid contribution cannot cancel another contribution and pass aggregation.
+
+### Protocol and adversary model
+
+Each DKG run coordinates six phases: nodes create private degree-`k-1` polynomials, publish coefficient commitments, send private evaluations to peers, verify received shares locally, form a qualified dealer set, then sum qualified shares locally. The coordinator stores public commitments and verification outcomes; each node retains its scalar shares and final key share. Finalization never reconstructs the master scalar.
+
+The prototype models unavailable nodes separately from nodes that provide inconsistent DKG data or invalid FROST partials. Offline processes and undelivered messages reduce the available set but do not prove malicious intent. A present share that fails its EC equation, malformed public commitments, and a partial that fails its share equation are detectable faults. In process mode, the result crosses authenticated TLS; a complete adversarial protocol would also need signed evidence, independent evidence validation, and agreed broadcast and finalization of ejections. Those mechanisms are outside this implementation, so DKG ejection is a coordinator policy rather than full Byzantine consensus.
+
+Liveness is limited to the case where at least `k` online participants retain compatible shares and communicate successfully. The implementation does not guarantee termination under asynchronous delivery, arbitrary message scheduling, or collusion. Mutual TLS authenticates enrolled endpoints and protects messages in transit; it does not make an enrolled node honest or ensure multiple controllers agree on an ejection decision.
+
 ## 3. Fault Handling and Limits
 
 The configured threshold determines the availability rule: signing needs at least `k` online nodes with initialized shares. A 3-of-5 deployment can therefore sign with up to two unavailable participants, assuming the remaining participants hold compatible DKG state. This counting argument does not establish asynchronous Byzantine consensus or guarantee progress under arbitrary malicious behavior.
 
-Feldman verification rejects a share that does not match its dealer's public commitments. FROST verification rejects an invalid partial share. The aggregate path aborts if any supplied contribution fails; changing the signer set requires a fresh round because the signing package binds the participants and commitments. The simulator can mark a participant malicious for demonstrations, but that manual classification is not an authenticated protocol conviction. The implementation has no network-wide consensus or authenticated evidence broadcast for synchronizing ejections.
+Feldman verification rejects a share that does not match its dealer's public commitments. During DKG, a present but invalid share causes the coordinator to eject that dealer synchronously during verification and exclude it from the qualified set. A missing share instead marks the dealer unavailable for this round without claiming malicious intent. FROST verification rejects an invalid partial share and aggregation aborts if any supplied contribution fails; changing the signer set requires a fresh round because the signing package binds the participants and commitments. The implementation has no network-wide consensus or authenticated evidence broadcast for synchronizing ejections across independent controllers; in multi-process mode the coordinator trusts authenticated worker verification responses.
 
 These limitations mean the system should not be treated as production key custody or a complete BFT protocol. Mutual TLS authenticates participating certificates and protects the transport but does not add distributed consensus, certificate revocation, durable key storage, or a hardened cryptographic implementation.
 
@@ -59,6 +73,13 @@ These limitations mean the system should not be treated as production key custod
 The benchmark suite was run with Windows 10 (AMD64), CPython 3.14.7, on 2026-11-30. The benchmark runner reports one host's local measurements; CPU model, power profile, and operating-system scheduling were not controlled or recorded. No cross-machine or TCP latency was measured. DKG timings use direct in-process protocol methods and exclude node startup. Signing timings use DKG-created shares and production `ThresholdSchnorr.execute_signing`; verification timing is a separate final-signature verification. Availability timing measures signing or below-threshold rejection after the same in-process DKG setup. Byzantine detection timing measures production partial-share verification after injecting corrupted public scalar shares; fresh-round success uses only the remaining honest node objects. Separate-process mTLS DKG and FROST are covered by an integration test, not by these timing measurements.
 
 Communication fields are estimates, not captured traffic. DKG counts model one directed commitment delivery and one directed share delivery for each ordered pair of distinct nodes (`2n(n-1)`). DKG payload estimates count a 32-byte scalar share and `k` compressed 33-byte commitment points per pair, omitting identifiers, JSON, framing, acknowledgments, and transport headers. FROST counts use a coordinator model with `3p+1` logical messages. Estimated bytes count `p` 66-byte commitment submissions, `p` deliveries of the complete `p`-signer commitment package, `p` 32-byte partials, and one 65-byte final signature. The current FROST implementation does not transmit these messages over TCP.
+
+Under this model, DKG uses `2n(n-1)=O(n^2)` logical messages and approximately `n(n-1)(32+33k)=O(n^2k)` payload bytes. FROST uses `3p+1=O(p)` coordinator messages, while distributing a full commitment package contributes `66p^2` bytes; its modeled payload is therefore `O(p^2)`. These bounds describe logical deliveries and exclude transport and cryptographic proof overhead.
+
+| Protocol | Estimated logical messages | Estimated payload bytes |
+|---|---:|---:|
+| DKG | `2n(n-1)` | `n(n-1)(32+33k)` |
+| FROST | `3p+1` | `66p^2+98p+65` |
 
 Each latency result is the arithmetic mean over the listed independent trials; DKG additionally reports sample standard deviation. The full raw output, including all trial counts, machine metadata, and measurement notes, is in `benchmarks/benchmark_results.json`.
 
@@ -113,6 +134,8 @@ The fault experiment corrupts scalar shares after honest FROST rounds, checks th
 | 5 | 100% | 107.9256 | 20 |
 
 ![Fresh-round signing success under injected faults](../benchmarks/byzantine_success_rate.png)
+
+![Signing success by online participant count](../benchmarks/availability_success_rate.png)
 
 ![Signing success by online participant count](../benchmarks/availability_success_rate.png)
 

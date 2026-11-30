@@ -238,6 +238,36 @@ class TestDKGPhase1:
         finally:
             manager.stop_all_nodes()
 
+    def test_missing_share_marks_dealer_unavailable_not_byzantine(self):
+        """A dropped message excludes a dealer this round without false ejection."""
+        manager = NodeManager(total_nodes=5, threshold=3, base_port=8360)
+        manager.create_nodes()
+        manager.start_all_nodes()
+        manager.setup_peer_connections()
+
+        try:
+            dkg = DistributedKeyGeneration(manager, threshold=3, total_nodes=5)
+            dkg.generate_polynomials()
+            dkg.generate_commitments()
+            dkg.distribute_shares()
+
+            # Model a delivery failure after distribution, without changing
+            # the dealer's polynomial or any received share value.
+            receiver = manager.get_node(2)
+            assert receiver.dkg_has_share_from(1)
+            receiver._Node__dkg_received_shares.pop(1)
+
+            results = dkg.verify_shares()
+
+            assert results[2] is False
+            assert 1 in dkg.vss_verifier.get_offline_nodes()
+            assert 1 not in dkg.vss_verifier.get_ejected_nodes()
+            assert 1 not in dkg.vss_verifier.get_malicious_dealers()
+            assert dkg.aggregate_contributions() is True
+            assert 1 not in dkg.valid_contributors
+        finally:
+            manager.stop_all_nodes()
+
     def test_zero_secret_commitment_rejected(self):
         """Verify Requirement G: zero-secret commitment (C_0 = INFINITY) is rejected."""
         manager = NodeManager(total_nodes=5, threshold=3, base_port=8340)
@@ -249,6 +279,7 @@ class TestDKGPhase1:
             dkg = DistributedKeyGeneration(manager, threshold=3, total_nodes=5)
             dkg.generate_polynomials()
             dkg.generate_commitments()
+            dkg.distribute_shares()
 
             # Replace dealer 1's C_0 with point at infinity
             dkg.commitments[1] = DKGCommitment(

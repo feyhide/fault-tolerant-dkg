@@ -227,6 +227,7 @@ class DistributedKeyGeneration:
         print("=" * 60)
 
         verification_results: Dict[int, bool] = {}
+        missing_share_dealers = set()
         commitments_by_dealer = {
             dealer_id: comm.commitments for dealer_id, comm in self.commitments.items()
         }
@@ -253,6 +254,18 @@ class DistributedKeyGeneration:
                 else:
                     print(f"Node {receiver_id}: Share from node {dealer_id} is INVALID - {reason}")
                     all_valid = False
+                    # A missing message is an availability/delivery failure,
+                    # not cryptographic evidence that the dealer is Byzantine.
+                    # Exclude the dealer from this DKG round without labeling
+                    # or ejecting it as malicious.
+                    if reason == "Missing share from dealer":
+                        missing_share_dealers.add(dealer_id)
+                        continue
+
+                    # A present but invalid share (or invalid public
+                    # commitment) is verifiable protocol evidence. Eject it
+                    # synchronously so no later verification result or
+                    # aggregation step can include this dealer.
                     self.vss_verifier.file_complaint(
                         complainant_id=receiver_id,
                         dealer_id=dealer_id,
@@ -264,6 +277,13 @@ class DistributedKeyGeneration:
                     self.vss_verifier.eject_dealer(dealer_id)
 
             verification_results[receiver_id] = all_valid
+
+        # Apply availability exclusions after collecting all receivers' local
+        # results. A later invalid-share proof must still be able to eject a
+        # dealer even if an earlier receiver reported a dropped message.
+        ejected_nodes = self.vss_verifier.get_ejected_nodes()
+        for dealer_id in missing_share_dealers - ejected_nodes:
+            self.vss_verifier.mark_offline(dealer_id)
 
         self.vss_verifier.print_status()
         return verification_results

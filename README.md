@@ -591,11 +591,12 @@ Implementation status (see `context/INDEX.md` for the authoritative handoff log)
 - **Phase 3: Distributed Key Generation:** Complete (`dkg/key_generation.py`)
 - **Phase 4: Verifiable Secret Sharing:** Complete (`vss/commitments.py`, `vss/verification.py`)
 - **Phase 5: Threshold Schnorr Signing:** Complete (`signatures/threshold_signing.py`, `signatures/final_verification.py`)
-- **Phase 6: Byzantine Fault Detection:** Implemented for invalid VSS/FROST contributions and simulated node states. The simulator distinguishes recoverable outages from sticky malicious classifications; this is not a production consensus or authenticated-evidence protocol.
+- **Phase 6: Byzantine Fault Detection:** DKG immediately ejects a dealer when a present share fails Feldman verification; missing shares mark a dealer unavailable for the round without falsely asserting malice. FROST partials are verified before aggregation. Network-wide authenticated evidence consensus is not implemented.
 - **Phase 7: Docker Integration:** Skipped per project instructions
 - **Phase 8: Performance Benchmarking & Research Accuracy:** Complete. Benchmarks use current DKG/FROST APIs; timing and communication scope are recorded in `benchmarks/benchmark_results.json`.
-- **Phase 9: IEEE Research Paper & Documentation:** Accuracy review complete for the current implementation and regenerated benchmark results (`paper/research_paper.md`, `paper/research_paper.tex`).
+- **Phase 9: IEEE Research Paper & Documentation:** The report includes correctness arguments, stated communication bounds, benchmark graphs, and a compiled 4-page IEEEtran PDF (`paper/research_paper.md`, `paper/research_paper.tex`, `paper/research_paper.pdf`).
 - **Phase 10: Separate-Process Deployment:** Implemented optional worker processes with mutual-TLS DKG and FROST RPC (`nodes/secure_cluster.py`). See the deployment section below for its limits.
+- **Phase 11: Acceptance-Criteria Audit:** Added regression coverage distinguishing invalid-share ejection from missing-share availability handling; expanded the report and compiled the IEEE PDF.
 
 ### Quick Start Commands
 
@@ -605,7 +606,7 @@ python main.py
 ```
 Provides access to all 10 protocol features: network setup, DKG execution, VSS share verification, threshold signing, signature verification, Byzantine attack simulation, node failure simulation, automated tests, and benchmarks.
 
-#### 2. Run Automated Test Suite (48 tests passing at the latest verification)
+#### 2. Run Automated Test Suite (49 tests passing at the latest verification)
 ```bash
 python -m pytest tests/ -v
 ```
@@ -620,6 +621,7 @@ Executes node scaling ($n \in \{3, 5, 7, 9\}$), signing scaling ($p \in \{3, 4, 
 The complete 4–6 page IEEE-format research paper is available in:
 - Markdown edition with equations and charts: `paper/research_paper.md`
 - Submission-ready IEEEtran LaTeX source: `paper/research_paper.tex`
+- Compiled 4-page IEEE PDF: `paper/research_paper.pdf`
 
 ## Separate-Process Mutual-TLS Demonstration
 

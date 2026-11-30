@@ -5,6 +5,11 @@ context/*
 !context/phase8_completion_20261130T121325.md
 !context/phase10_completion_20261130T124122.md
 !context/phase11_completion_20261130T130443.md
+!context/phase12_completion_20261130T133500.md
+
+# React dashboard dependencies and build output
+dashboard/client/node_modules/
+dashboard/client/dist/
 
 # Python
 __pycache__/

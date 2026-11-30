@@ -1,0 +1,37 @@
+# React DKG Dashboard
+
+The dashboard provides a browser interface for operating and observing the local 3-of-5 DKG/FROST demonstration. The Python API is implemented with the standard library; the frontend uses React and Vite.
+
+## Run locally
+
+Use two terminals from the repository root.
+
+Terminal 1 starts the API:
+
+```powershell
+python dashboard/server.py
+```
+
+Terminal 2 starts the frontend:
+
+```powershell
+cd dashboard/client
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Stop each process with Ctrl+C.
+
+## Dashboard controls
+
+- Configure and start or stop a local cluster, and change individual node availability.
+- Run DKG and inspect its phases, contributor count, and resulting public key.
+- Demonstrate invalid-share detection and coordinator ejection, then observe the available signing threshold.
+- Sign a message with eligible nodes, inspect the public signature, and verify it.
+- View bundled benchmark charts and recent operation events.
+
+## Scope and security notes
+
+The API binds to loopback (`127.0.0.1`) and the dashboard is intended for local coursework demonstrations. Normal DKG messages use the project's local TCP node transport. The attack demonstration simulates an invalid share in-process. FROST signing uses the existing `Node` objects, keeping private shares and nonce scalars within those objects.
+
+This is a visualization/control surface, not a production network controller. It does not provide authenticated agreement among independent controllers, and local TCP mode is not a substitute for the separate-process mutual-TLS demo documented in the root README. Do not expose the API to an untrusted network.

@@ -21,6 +21,7 @@
 | 8 | Benchmarks & research paper accuracy | [phase8_completion_20261130T121325.md](phase8_completion_20261130T121325.md) | ✅ Done |
 | 10 | Separate-process DKG/FROST over mutual TLS | [phase10_completion_20261130T124122.md](phase10_completion_20261130T124122.md) | ✅ Implemented; integration verified |
 | 11 | Track D acceptance audit and IEEE report completion | [phase11_completion_20261130T130443.md](phase11_completion_20261130T130443.md) | ✅ Complete; 49 tests pass; 4-page PDF compiled |
+| 12 | React DKG control dashboard | [phase12_completion_20261130T133500.md](phase12_completion_20261130T133500.md) | ✅ Complete; build and local protocol flow verified |
 
 ---
 

@@ -18,6 +18,8 @@ The main objective is to eliminate centralized private key storage and demonstra
 
 **Important:** This is primarily a cryptographic backend and distributed systems project, NOT a website development project. A command-line interface (CLI) will be used initially. A graphical dashboard is optional and should only be considered after the complete cryptographic implementation works.
 
+The cryptographic implementation and CLI remain the core deliverables. An optional React dashboard is now available for visualizing and controlling the local demonstration; it does not replace the CLI or the separate-process mutual-TLS deployment.
+
 ---
 
 ## 2. System Configuration
@@ -599,6 +601,21 @@ Implementation status (see `context/INDEX.md` for the authoritative handoff log)
 - **Phase 11: Acceptance-Criteria Audit:** Added regression coverage distinguishing invalid-share ejection from missing-share availability handling; expanded the report and compiled the IEEE PDF.
 
 ### Quick Start Commands
+
+#### 0. Launch the Optional React Dashboard
+Start the local API and the React development server in separate terminals:
+
+```powershell
+python dashboard/server.py
+```
+
+```powershell
+cd dashboard/client
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The dashboard setup, controls, and demo limitations are described in [dashboard/README.md](dashboard/README.md).
 
 #### 1. Launch the Interactive CLI
 ```bash

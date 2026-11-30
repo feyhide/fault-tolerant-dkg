@@ -73,7 +73,7 @@ sequenceDiagram
     C->>A: Finalize local key share (own contribution)
     C->>B: Finalize local key share
     C->>D: Finalize local key share
-    Note over A,D: Each node retains its private share; no complete private key is assembled.
+    Note over A,D: Each node retains its private share, and no complete private key is assembled.
 ```
 
 ### Threshold signing (FROST Schnorr)
@@ -106,7 +106,7 @@ sequenceDiagram
     C->>C: Verify partials and aggregate
     C->>C: Verify final Schnorr signature
     C-->>U: Signature + verification result
-    Note over P1,P3: Private shares and nonce scalars remain node-local; nonce pairs are consumed once.
+    Note over P1,P3: Private shares and nonce scalars remain node-local, and nonce pairs are consumed once.
 ```
 
 ## Prerequisites

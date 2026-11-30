@@ -16,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args) -> None:
         return
 
-    def _json(self, status: int, payload: dict) -> None:
+    def _json(self, status: int, payload: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -26,6 +26,8 @@ class Handler(BaseHTTPRequestHandler):
         if origin in ALLOWED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -59,6 +61,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/benchmarks":
             with (ROOT / "benchmarks" / "benchmark_results.json").open(encoding="utf-8") as source:
                 self._json(200, json.load(source))
+        elif path in {
+            "/api/cluster/start",
+            "/api/cluster/stop",
+            "/api/node/status",
+            "/api/dkg/run",
+            "/api/dkg/attack",
+            "/api/sign",
+            "/api/verify",
+        }:
+            self._json(405, {"error": "Method not allowed. Use POST for this endpoint."}, {"Allow": "POST"})
         else:
             self._json(404, {"error": "Not found"})
 
@@ -125,22 +137,4 @@ class Handler(BaseHTTPRequestHandler):
         node.set_status(NodeStatus(desired))
         STATE.add_event(f"Node {node_id} marked {desired}.", "warning" if desired == "offline" else "success")
         self._json(200, {"state": STATE.snapshot()})
-
-
-def main() -> None:
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-    httpd.daemon_threads = True
-    print(f"Dashboard API listening on http://{HOST}:{PORT}")
-    print("This local demo binds to loopback and keeps shares/nonces inside node objects.")
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        STATE.stop_cluster()
-        httpd.server_close()
-
-
-if __name__ == "__main__":
-    main()
 

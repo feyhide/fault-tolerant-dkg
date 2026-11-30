@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { initialState, request } from './api/dashboard';
+import { initialState, post, request } from './api/dashboard';
 import Icon from './components/Icon';
 import MiniChart from './components/MiniChart';
 import Metrics from './components/Metrics';
@@ -56,7 +56,7 @@ export default function App() {
   async function act(path, body) {
     setActionError('');
     try {
-      const payload = await request(path, body);
+      const payload = await post(path, body);
       if (payload.state) setState(payload.state);
       return payload;
     } catch (error) {

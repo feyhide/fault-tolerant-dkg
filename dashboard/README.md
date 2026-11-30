@@ -24,6 +24,22 @@ Open `http://127.0.0.1:5173`. Stop each process with Ctrl+C.
 
 The backend is organized as a Python package under `dashboard/server/`: `config.py` holds shared settings, `state.py` owns demo state and protocol orchestration, `routes.py` defines API endpoints, and `app.py` starts the HTTP server. The React source is under `dashboard/client/src/`, with reusable UI components in `src/components/` and API helpers in `src/api/`.
 
+## API routes
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/api/state` | Read cluster, DKG, signing, job, and event state |
+| `GET` | `/api/benchmarks` | Read stored benchmark results |
+| `POST` | `/api/cluster/start` | Start a configured local cluster |
+| `POST` | `/api/cluster/stop` | Stop the cluster and clear in-memory demo state |
+| `POST` | `/api/node/status` | Change one node's online/offline state |
+| `POST` | `/api/dkg/run` | Start normal DKG |
+| `POST` | `/api/dkg/attack` | Start the invalid-share demonstration |
+| `POST` | `/api/sign` | Start a FROST signing session |
+| `POST` | `/api/verify` | Verify the latest signature |
+
+The state-changing routes require `POST`. Opening one directly in a browser address bar sends `GET`; the API responds with `405 Method Not Allowed`. Use the dashboard controls or send the documented method from an API client.
+
 ## Dashboard controls
 
 - Configure and start or stop a local cluster, and change individual node availability.

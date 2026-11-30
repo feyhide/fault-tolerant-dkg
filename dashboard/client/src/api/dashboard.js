@@ -11,13 +11,20 @@ export const initialState = {
   events: [],
 };
 
-export async function request(path, body) {
-  const response = await fetch(path, body ? {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  } : undefined);
+async function parseResponse(response) {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Request failed');
   return payload;
+}
+
+export async function request(path) {
+  return parseResponse(await fetch(path));
+}
+
+export async function post(path, body = {}) {
+  return parseResponse(await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }));
 }

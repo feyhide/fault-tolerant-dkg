@@ -606,7 +606,7 @@ Implementation status (see `context/INDEX.md` for the authoritative handoff log)
 Start the local API and the React development server in separate terminals:
 
 ```powershell
-python dashboard/server.py
+python -m dashboard.server
 ```
 
 ```powershell

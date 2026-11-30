@@ -9,7 +9,7 @@ Use two terminals from the repository root.
 Terminal 1 starts the API:
 
 ```powershell
-python dashboard/server.py
+python -m dashboard.server
 ```
 
 Terminal 2 starts the frontend:
@@ -21,6 +21,8 @@ npm run dev
 ```
 
 Open `http://127.0.0.1:5173`. Stop each process with Ctrl+C.
+
+The backend is organized as a Python package under `dashboard/server/`: `config.py` holds shared settings, `state.py` owns demo state and protocol orchestration, `routes.py` defines API endpoints, and `app.py` starts the HTTP server. The React source is under `dashboard/client/src/`, with reusable UI components in `src/components/` and API helpers in `src/api/`.
 
 ## Dashboard controls
 
